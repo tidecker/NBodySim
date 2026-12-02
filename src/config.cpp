@@ -56,6 +56,21 @@ void set_parameter(Config& config, std::optional<std::size_t>& particle_count,
         config.dt = parse_number(value, key, false);
     } else if (key == "steps") {
         config.steps = parse_unsigned<std::size_t>(value, key);
+    } else if (key == "output_format" || key == "output-format") {
+        if (value == "csv") {
+            config.output_format = OutputFormat::csv;
+        } else if (value == "binary") {
+            config.output_format = OutputFormat::binary;
+        } else if (value == "both") {
+            config.output_format = OutputFormat::both;
+        } else {
+            throw std::invalid_argument("output_format must be csv, binary, or both");
+        }
+    } else if (key == "output_interval" || key == "output-interval") {
+        config.output_interval = parse_unsigned<std::size_t>(value, key);
+        if (config.output_interval == 0) {
+            throw std::invalid_argument("output_interval must be positive");
+        }
     } else if (key == "seed") {
         config.seed = parse_unsigned<std::uint32_t>(value, key);
     } else if (key == "collisions" || key == "progress") {

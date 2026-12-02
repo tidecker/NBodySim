@@ -31,7 +31,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr const char* result_files[] = {"trajectory.csv", "trajectory.view.ini"};
+constexpr const char* result_files[] = {"trajectory.csv", "trajectory.bin", "trajectory.view.ini"};
 
 bool is_link(const fs::path& path, fs::file_status status)
 {
@@ -320,7 +320,7 @@ RunStats run_simulation(const nbody::Config& config, const std::optional<nbody::
     start = Clock::now();
     const bool random_preset = config.mode == nbody::Mode::random || config.mode == nbody::Mode::galaxy ||
         config.mode == nbody::Mode::solar_system || config.mode == nbody::Mode::collision;
-    nbody::TrajectoryWriter writer(config.output_dir, !config.manual_particles.empty(),
+    nbody::TrajectoryWriter writer(config.output_dir, config.output_format, !config.manual_particles.empty(),
                                    random_preset ? config.random_color : std::nullopt);
     writer.write_frame(0, 0, simulation.particles());
     auto output_time = Clock::now() - start;
@@ -337,8 +337,11 @@ RunStats run_simulation(const nbody::Config& config, const std::optional<nbody::
         simulation_time += Clock::now() - start;
 
         start = Clock::now();
-        writer.write_frame(step + 1, static_cast<double>(step + 1) * config.dt,
-                           simulation.particles());
+        const auto completed = step + 1;
+        if (completed == config.steps || completed % config.output_interval == 0) {
+            writer.write_frame(completed, static_cast<double>(completed) * config.dt,
+                               simulation.particles());
+        }
         const auto now = Clock::now();
         output_time += now - start;
         if (interactive && now >= next_update && step + 1 < config.steps) {
@@ -357,8 +360,13 @@ RunStats run_simulation(const nbody::Config& config, const std::optional<nbody::
     }
 
     const auto contacts = simulation.collision_counts();
-    std::cout << "Trajectory: " << config.output_dir / "trajectory.csv" << '\n'
-              << "Final particles: " << simulation.particles().size()
+    if (config.output_format != nbody::OutputFormat::binary) {
+        std::cout << "Trajectory: " << config.output_dir / "trajectory.csv" << '\n';
+    }
+    if (config.output_format != nbody::OutputFormat::csv) {
+        std::cout << "Trajectory: " << config.output_dir / "trajectory.bin" << '\n';
+    }
+    std::cout << "Final particles: " << simulation.particles().size()
               << " | Collisions: " << contacts.collisions << " | Merges: " << contacts.merges << '\n'
               << std::fixed << std::setprecision(6)
               << "Simulation time (s): " << Seconds(simulation_time).count() << '\n'

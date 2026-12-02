@@ -59,14 +59,17 @@ $viewed = 0
 for ($i = 0; $i -lt $names.Count; $i++) {
     $name = $names[$i]
     $remaining = $names.Count - $i - 1
-    $trajectory = Join-Path $PSScriptRoot "output/$name/trajectory.csv"
-    if (-not (Test-Path -LiteralPath $trajectory -PathType Leaf)) {
-        Write-Warning "Skipping '$name' ($remaining remaining). CSV not found: $trajectory"
+    $folder = Join-Path $PSScriptRoot "output/$name"
+    $binary = Join-Path $folder 'trajectory.bin'
+    $csv = Join-Path $folder 'trajectory.csv'
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf) -and
+        -not (Test-Path -LiteralPath $csv -PathType Leaf)) {
+        Write-Warning "Skipping '$name' ($remaining remaining). No binary or CSV trajectory found."
         continue
     }
 
     Write-Host "Viewing '$name' ($($i + 1)/$($names.Count), $remaining remaining). Close the viewer to continue."
-    $process = Start-Process -FilePath $viewer -ArgumentList ('"{0}"' -f $trajectory) -Wait -PassThru
+    $process = Start-Process -FilePath $viewer -ArgumentList ('"{0}"' -f $folder) -Wait -PassThru
     if ($process.ExitCode -ne 0) {
         Write-Warning "Viewer exited with code $($process.ExitCode) for '$name'. Continuing."
     } else {

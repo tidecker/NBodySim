@@ -15,6 +15,7 @@
 /output/
 /saved_sim/
 trajectory.csv
+trajectory.bin
 trajectory.view.ini
 
 # Compiled artifacts and debug symbols

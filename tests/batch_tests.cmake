@@ -33,7 +33,7 @@ set(mover "[particle]\nname=mover\nmass=1\nradius=0.25\nposition=0.375,0,2\nvelo
 if(CASE STREQUAL "execution")
     file(MAKE_DIRECTORY "${work}/output/stale" "${work}/output/mixed/nested")
     file(WRITE "${work}/output/trajectory.csv" "old single run")
-    file(WRITE "${work}/output/stale/trajectory.csv" "old batch run")
+    file(WRITE "${work}/output/stale/trajectory.bin" "old binary-only batch run")
     file(WRITE "${work}/output/stale/trajectory.view.ini" "old settings")
     file(WRITE "${work}/output/mixed/trajectory.csv" "old mixed run")
     file(WRITE "${work}/output/mixed/notes.txt" "keep these notes")
@@ -42,6 +42,7 @@ if(CASE STREQUAL "execution")
 # Repeated sections use independent defaults.
 [simulation]
 name = short_orbit
+output_interval = 1
 duration = 0.14 ; rounds up
 dt = 0.125
 
@@ -54,6 +55,7 @@ seed = 17
 
 [simulation]
 name = roundoff
+output_interval = 1
 dt = 0.1
 duration = 0.30000000000000004
 
@@ -74,6 +76,7 @@ trail_width = 3
 
 [simulation]
 name = merging
+output_interval = 1
 mode = two-body
 steps = 2
 collisions = true
@@ -245,6 +248,7 @@ random_color=0,0,0
     endif()
 
     file(WRITE "${work}/saved_sim/short_orbit/trajectory.csv" "saved trajectory")
+    file(WRITE "${work}/saved_sim/short_orbit/trajectory.bin" "saved binary")
     file(WRITE "${work}/saved_sim/short_orbit/trajectory.view.ini" "saved settings")
     file(WRITE "${config}" "[simulation]\nname=replacement\nsteps=0\nprogress=false\n")
     run_batch(0)
@@ -252,9 +256,11 @@ random_color=0,0,0
         message(FATAL_ERROR "Disabling progress changed the summary or left progress enabled")
     endif()
     file(READ "${work}/saved_sim/short_orbit/trajectory.csv" saved_csv)
+    file(READ "${work}/saved_sim/short_orbit/trajectory.bin" saved_binary)
     file(READ "${work}/saved_sim/short_orbit/trajectory.view.ini" saved_settings)
     if(EXISTS "${work}/output/short_orbit" OR EXISTS "${work}/output/triple" OR
-       NOT saved_csv STREQUAL "saved trajectory" OR NOT saved_settings STREQUAL "saved settings")
+       NOT saved_csv STREQUAL "saved trajectory" OR NOT saved_binary STREQUAL "saved binary" OR
+       NOT saved_settings STREQUAL "saved settings")
         message(FATAL_ERROR "Replacement batch failed to clean old runs or preserve saved results")
     endif()
 else()
@@ -281,6 +287,8 @@ else()
     check_invalid("[simulation]\nname=bad\nsteps=0\nmin_radius=0.1\n" "min_radius must not exceed max_radius")
     check_invalid("[simulation]\nname=bad\nsteps=0\nrestitution=1.1\n" "restitution must be at most 1")
     check_invalid("[simulation]\nname=bad\nsteps=0\nspatial_scale=0\n" "spatial_scale must be finite and positive")
+    check_invalid("[simulation]\nname=bad\nsteps=0\noutput_interval=0\n" "output_interval must be positive")
+    check_invalid("[simulation]\nname=bad\nsteps=0\noutput_format=text\n" "output_format must be csv, binary, or both")
     check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nspawn_radius=-2\n" "spawn_radius must be finite and positive")
     check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nspawn_center=1,2\n" "spawn_center requires three")
     check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nvelocity_mode=unknown\n" "velocity_mode must be random or radial")

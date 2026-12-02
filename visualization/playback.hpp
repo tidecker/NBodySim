@@ -14,7 +14,7 @@ public:
     bool paused() const { return paused_; }
     double speed() const { return speed_; }
     std::size_t index() const { return index_; }
-    const Frame& frame() const { return frames_[index_]; }
+    const Frame& frame() const { return interpolating_ ? interpolated_ : frames_[index_]; }
 
 private:
     const std::vector<Frame>& frames_;
@@ -22,6 +22,8 @@ private:
     double speed_ = 1;
     std::size_t index_ = 0;
     bool paused_ = false;
+    bool interpolating_ = false;
+    Frame interpolated_{};
 };
 
 } // namespace viewer

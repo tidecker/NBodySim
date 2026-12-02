@@ -14,7 +14,7 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    void draw(const std::vector<Frame>& frames, std::size_t index, const Camera& camera,
+    void draw(const std::vector<Frame>& frames, std::size_t index, const Frame& sample, const Camera& camera,
               const nbody::ViewSettings& settings, int width, int height);
 
 private:
@@ -30,16 +30,18 @@ private:
     };
 
     unsigned program_;
-    unsigned arrays_[3]{};
-    unsigned buffers_[5]{};
+    unsigned arrays_[4]{};
+    unsigned buffers_[6]{};
     int sphere_indices_ = 0;
     int eye_, right_, up_, forward_, lens_, size_, kind_, color_, viewport_, trail_width_;
     int min_sphere_pixels_;
     std::size_t last_index_ = static_cast<std::size_t>(-1);
+    double last_sample_time_ = -1;
     std::size_t last_trail_index_ = static_cast<std::size_t>(-1);
-    unsigned last_trail_length_ = 0;
+    std::uint64_t last_trail_cutoff_ = 0;
     std::vector<Sphere> spheres_;
     std::vector<Trail> trails_;
+    std::vector<Trail> trail_head_;
 };
 
 } // namespace viewer

@@ -29,11 +29,11 @@ target_link_libraries(nbody_glad PRIVATE ${CMAKE_DL_LIBS})
 
 add_executable(nbody_viewer main.cpp csv.cpp playback.cpp camera.cpp renderer.cpp)
 target_compile_definitions(nbody_viewer PRIVATE GLFW_INCLUDE_NONE)
-target_link_libraries(nbody_viewer PRIVATE glfw nbody_glad nbody_view_settings)
+target_link_libraries(nbody_viewer PRIVATE glfw nbody_glad nbody_view_settings nbody_trajectory_io)
 
 if(BUILD_TESTING)
     add_executable(nbody_camera_tests ../tests/camera_tests.cpp camera.cpp playback.cpp)
     target_include_directories(nbody_camera_tests PRIVATE .)
-    target_link_libraries(nbody_camera_tests PRIVATE glfw nbody_view_settings)
+    target_link_libraries(nbody_camera_tests PRIVATE glfw nbody_view_settings nbody_trajectory_io)
     add_test(NAME camera_world_origin COMMAND nbody_camera_tests)
 endif()

@@ -7,7 +7,7 @@ The sequential simulator writes trajectories for playback in the standalone 3D O
 
 | Path | Purpose |
 | --- | --- |
-| `src/` | Physics, integration, command-line configuration, and CSV output |
+| `src/` | Physics, integration, configuration, trajectory I/O, and conversion |
 | `include/` | Particle representation and module interfaces |
 | `visualization/` | Standalone OpenGL trajectory viewer |
 | `tests/` | Automated physics and integration tests |
@@ -36,7 +36,7 @@ ctest -C Release --output-on-failure
 Pop-Location
 
 .\build\Release\nbody_sim.exe --mode solar-system --dt 0.005 --steps 1000 --output-dir output/solar_example
-.\build\visualization\Release\nbody_viewer.exe .\output\solar_example\trajectory.csv
+.\build\visualization\Release\nbody_viewer.exe .\output\solar_example
 ```
 
 ### Linux or Discovery command-line build
@@ -64,10 +64,20 @@ cmake --build build
 | `--spawn-center` | `0,0,0` | Comma-separated XYZ center for random spawning. |
 | `--spatial-scale` | `1` | Positive length scale for all initial conditions and gravitational softening. |
 | `--output-dir` | `output` | Destination directory, created if needed. |
+| `--output-format` | `both` | Write `csv`, `binary`, or `both`. |
+| `--output-interval` | `10` | Write every Nth integration step. N must be a positive integer. |
 | `--help` | | Print usage. |
 | `--progress true\|false` | `true` | Show the progress bar and ETA. Use `--progress false` for benchmarking. |
 
-Each run writes `trajectory.csv` with columns `step,time,particle_id,x,y,z,radius`.
+By default, each run writes `trajectory.bin` and `trajectory.csv`. Use
+`output_format` and `output_interval` in a `[simulation]` section to set these per run.
+For example, `output_format = binary` and `output_interval = 10` record steps
+0, 10, 20, and 25 in a 25-step run. The initial and final states are always
+recorded. For the original per-step CSV output, use `output_format = csv`
+and `output_interval = 1`. Output settings affect only recording. Integration
+and collision detection still run at every calculation step.
+
+CSV uses columns `step,time,particle_id,x,y,z,radius`.
 Runs with manual particles or a generated-particle color append
 `red,green,blue` as integers from 0 to 255.
 Particles without an assigned color have three empty color fields. The viewer
@@ -80,8 +90,13 @@ merge, both original IDs retire and the new body gets a fresh ID. It inherits
 an assigned color if either particle has one, using the lower original ID if
 both have assigned colors.
 A fixed body keeps its ID and color when it absorbs another body.
-Reusing an output directory
-overwrites its trajectory.
+Reusing an output directory overwrites the selected format files.
+
+Binary trajectories use a versioned header, fixed-width little-endian integers,
+IEEE-754 binary64 timestamps, positions, and radii, and optional RGB per body.
+Each frame stores its original step and current particle count. A completion
+marker allows readers to reject interrupted writes. Windows and Linux use the
+same wire format.
 
 ### Initial-condition presets
 
@@ -304,7 +319,7 @@ integer uses that integer. For example, `duration = 0.14` with `dt = 0.125`
 uses two steps and ends at time 0.25. A zero duration writes only the initial frame.
 
 The entire configuration is validated before cleanup. A valid batch removes
-previous `trajectory.csv` and `trajectory.view.ini` files from `output/` and its
+previous `trajectory.csv`, `trajectory.bin`, and `trajectory.view.ini` files from `output/` and its
 immediate run folders, including runs omitted from the new configuration. It
 also removes run folders emptied by cleanup. These paths are relative to the
 working directory. Cleanup preserves unrelated files and skips links and
@@ -317,8 +332,8 @@ Move any run you want to keep into `saved_sim/` before starting another batch.
 The simulator creates that directory if needed and leaves its contents untouched.
 Git ignores the archive.
 
-Simulations run sequentially in file order. Each writes
-`output/<name>/trajectory.csv` and reports its particle count, output path,
+Simulations run sequentially in file order. Each writes the selected trajectory
+formats under `output/<name>/` and reports its particle count, output paths,
 simulation time, and file-writing time. If a run fails, the batch stops and
 results already written by that batch remain.
 
@@ -360,7 +375,7 @@ min_sphere_pixels = 3
 
 `particle_size` is an integer from 1 to 64 (default 8). It scales the drawn
 radius by `particle_size / 8`. `trails` is `true` or `false` (default false),
-`trail_length` is 1 to 256 recorded frame intervals (default 32),
+`trail_length` is 1 to 256 simulation step intervals (default 32),
 `trail_width` is 1 to 12 pixels (default 2), and `sphere_quality` is 4 to 32
 latitude subdivisions (default 10). `camera_fit = full` (default) frames the
 entire trajectory, and `camera_fit = initial` frames only the first snapshot.
@@ -368,15 +383,15 @@ With initial fitting, bodies dispersing later may move outside the view.
 `min_sphere_pixels` sets a nominal minimum rendered sphere diameter in
 framebuffer pixels (an integer from 0 to 256, default 0 to disable).
 It changes rendering and picking only. Batch mode saves these settings in
-`trajectory.view.ini` beside the CSV. The viewer automatically loads the sidecar
+`trajectory.view.ini` beside the trajectory files. The viewer automatically loads the sidecar
 if present. A new run in the same directory without view settings clears the
 generated sidecar. View options never enter the gravitational solver.
 
 ## Design and limits
 
 - The force kernel evaluates each unordered pair once and applies equal and opposite forces to movable pairs. A fixed body contributes to the field while its acceleration stays zero. Velocity Verlet uses a half velocity update, a full position update, a force recalculation, and a second half velocity update. The force kernel and integrator have no dependency on command-line parsing, CSV, or visualization.
-- The executable reports wall-clock simulation time for initialization and integration, and file-writing time for directory creation, CSV formatting, writes, and close. The two times are measured separately with `std::chrono::steady_clock`.
-- The solver costs O(N²) per step, and writing every frame costs O(N × (steps + 1)) in output size. Softening bounds close-range acceleration for the provided masses, but the fixed time step still needs to be small enough to resolve encounters. Large steps can produce inaccurate trajectories.
+- The executable reports wall-clock simulation time for initialization and integration, and file-writing time for directory creation, formatting, writes, and close. The two times are measured separately with `std::chrono::steady_clock`.
+- The solver costs O(N²) per step, and output scales with the number of recorded particle states. Softening bounds close-range acceleration for the provided masses, but the fixed time step still needs to be small enough to resolve encounters. Large steps can produce inaccurate trajectories.
 - CTest covers softened gravity, orbits, collision conservation and restitution, overlap resolution, seeded radii, batch configuration, and reading old and new trajectories.
 
 ## OpenGL trajectory viewer
@@ -391,8 +406,12 @@ For other locations, including a Linux desktop build, pass
 `-DNBODY_BUILD_VIEWER=ON` when configuring.
 The GLAD tree must contain `include/glad/glad.h`, `src/glad.c`, and the generated
 support headers for OpenGL 3.3 core or later.
-Pass a trajectory CSV as the viewer's sole argument. With a single-config
-generator such as Make or Ninja, the viewer is `build/visualization/nbody_viewer`.
+Pass a run folder, `trajectory.bin`, or a CSV path to the viewer. A run folder
+or its `trajectory.csv` path selects the binary when available. If the CSV is
+newer, the viewer uses it to avoid opening a stale binary from an earlier run.
+`run_all.ps1` uses the same selection, including with `-ViewOnly`. With a
+single-config generator such as Make or Ninja, the viewer is
+`build/visualization/nbody_viewer`.
 
 | Control | Action |
 | --- | --- |
@@ -408,18 +427,21 @@ generator such as Make or Ninja, the viewer is `build/visualization/nbody_viewer
 | F | Reset the camera to the fitted view |
 | Esc or window close button | Close the viewer |
 
-The viewer reads the new radius column and accepts the old six-column header,
-using a uniform display radius for legacy files. Steps start at zero and are
-contiguous. IDs within a frame must be unique and ascending, and all rows in a
-frame share a timestamp. Timestamps start at zero and increase between frames.
-At 1× speed, one simulation time unit plays in one real second.
+The viewer accepts the old six-column CSV header and uses a uniform display
+radius for legacy files. Steps and timestamps start at zero and increase
+between frames. Step numbers can have gaps. IDs within a frame must be unique
+and ascending. At 1× speed, one simulation time unit plays in one real second.
+The viewer interpolates positions between recordings for matching IDs.
+Disappearing particles are held until the next recorded state, when newly
+merged particles first appear.
 
 The viewer opens a window before reading the trajectory. The loading screen
 shows a progress bar, with the simulation name, stage, and percentage in the
-title bar. The window stays responsive while reading the CSV and fitting the
+title bar. The window stays responsive while loading the trajectory and fitting the
 camera. Press Esc to cancel. Playback starts automatically after loading, and
-the CSV closes as soon as it has been read. Loading errors appear in the
-window title and terminal.
+the trajectory file closes as soon as it has been read. The terminal reports
+file-reading, data-loading, and camera-fitting times separately. Loading errors
+appear in the window title and terminal.
 
 The perspective camera fits the trajectory using `camera_fit` on opening. Zoom ranges from
 0.001× to 1,000,000× relative to the fitted view, with clipping planes that
@@ -428,12 +450,68 @@ pause playback, point at it, and press C. The viewer uses instanced
 rendering for shaded, depth-tested spheres and draws a reference grid on the
 world XY plane (`z = 0`). The red, green, and blue axes extend from the world
 origin in the positive X, Y, and Z directions.
-Trails use the sphere's base color and connect matching IDs in consecutive
-frames. A merge between movable bodies starts a new trail. An absorbing fixed
+Trails use the sphere's base color and connect matching IDs across recorded
+frames. The history covers approximately the same simulated time when fewer
+frames are recorded. A merge between movable bodies starts a new trail. An absorbing fixed
 body retains its ID across the merge. Playback loops without
 connecting the last frame to the first. Trail geometry is capped at 200,000
 segments per displayed frame.
-It loads the full CSV into memory, so startup time and memory use increase
-with the number of recorded particles and frames.
+The viewer keeps all recorded frames in memory, so frame count affects both
+startup time and memory use.
+
+## Convert saved trajectories
+
+After building Release, run from the project root in PowerShell.
+
+```powershell
+powershell.exe -ExecutionPolicy RemoteSigned -File .\convert_saved.ps1
+powershell.exe -ExecutionPolicy RemoteSigned -File .\convert_saved.ps1 -OutputInterval 10 -Overwrite
+```
+
+The script searches `saved_sim/` recursively and defaults to retaining every
+existing frame. With `-OutputInterval N`, it retains the first frame, every
+Nth existing frame after that, and the final frame. Recorded step numbers and
+timestamps are preserved. Existing binaries are skipped unless `-Overwrite`
+is given. The converter re-reads its temporary binary and checks the retained
+frame and particle data before publishing it. The saved CSVs and
+`trajectory.view.ini` files are preserved.
+
+To convert one CSV on Windows, use
+`build/Release/nbody_convert.exe path/to/trajectory.csv`. On Linux or Discovery,
+use `./build/nbody_convert path/to/trajectory.csv`. Both accept
+`--output-interval N` and `--overwrite`.
+
+## Trajectory benchmark
+
+Windows Release, AMD Ryzen 9 9950X, 200 random particles, seed 42, 3,000
+integration steps, and collisions disabled. The full CSV and binary contain
+the same 3,001 frames and 600,200 particle records. All recorded numerical
+values matched exactly. Simulator write times are medians of five runs.
+Viewer times are medians of seven warm-cache runs using the viewer's headless
+`--benchmark-load <file>` option. Viewer loading time includes reading, decoding,
+and camera fitting. Frame storage counts the trajectory vectors' allocated
+capacity and excludes the rest of the process and GPU memory.
+
+| Metric | CSV, interval 1 | Binary, interval 1 | Binary reduction | Binary, interval 10 | Reduction vs. full CSV |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| File size (bytes) | 54,979,960 | 26,480,860 | 51.8% | 2,656,060 | 95.2% |
+| File writing (s) | 1.318790 | 0.027735 | 97.9% | 0.003683 | 99.7% |
+| Viewer loading (s) | 0.455363 | 0.030051 | 93.4% | 0.002921 | 99.4% |
+| Viewer frame storage (bytes) | 24,151,880 | 24,151,880 | 0.0% | 2,420,640 | 90.0% |
+
+For full CSV and full binary, respectively, file reading took 0.213695 s and
+0.012763 s, data loading took 0.239098 s and 0.013780 s, and camera fitting took
+0.003822 s and 0.003622 s. Phase medians are measured separately. The interval-10
+column includes the effect of recording 301 frames. Use `output_format = binary`
+for the binary-only write times.
+
+```powershell
+$sim = '.\build\Release\nbody_sim.exe'
+$viewer = '.\build\visualization\Release\nbody_viewer.exe'
+& $sim --mode random --particles 200 --seed 42 --steps 3000 --progress false --output-format csv --output-interval 1 --output-dir build/bench-csv
+& $sim --mode random --particles 200 --seed 42 --steps 3000 --progress false --output-format binary --output-interval 1 --output-dir build/bench-binary
+& $viewer --benchmark-load build/bench-csv/trajectory.csv
+& $viewer --benchmark-load build/bench-binary/trajectory.bin
+```
 
 MPI, OpenMP, hybrid execution, and Discovery Slurm benchmarking are planned for later phases.

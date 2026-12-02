@@ -12,8 +12,14 @@ target_include_directories(nbody_core PUBLIC include)
 add_library(nbody_view_settings src/view_settings.cpp)
 target_include_directories(nbody_view_settings PUBLIC include)
 
+add_library(nbody_trajectory_io src/trajectory_io.cpp)
+target_include_directories(nbody_trajectory_io PUBLIC include)
+
 add_executable(nbody_sim src/main.cpp src/config.cpp src/trajectory.cpp)
-target_link_libraries(nbody_sim PRIVATE nbody_core nbody_view_settings)
+target_link_libraries(nbody_sim PRIVATE nbody_core nbody_view_settings nbody_trajectory_io)
+
+add_executable(nbody_convert src/convert.cpp)
+target_link_libraries(nbody_convert PRIVATE nbody_trajectory_io)
 
 include(CTest)
 if(BUILD_TESTING)

@@ -7,6 +7,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -19,6 +20,18 @@
 namespace {
 
 struct LoadingCancelled {};
+using Clock = std::chrono::steady_clock;
+using Seconds = std::chrono::duration<double>;
+
+void print_load_times(const nbody::LoadTimes& times, Seconds fitting, const std::vector<viewer::Frame>& frames)
+{
+    std::cout << std::fixed << std::setprecision(6)
+              << "File-reading time (s): " << times.reading.count() << '\n'
+              << "Data-loading time (s): " << times.loading.count() << '\n'
+              << "Camera-fitting time (s): " << fitting.count() << '\n'
+              << "Viewer loading time (s): " << (times.reading + times.loading + fitting).count() << '\n'
+              << "Trajectory frame storage (bytes): " << viewer::trajectory_memory(frames) << '\n';
+}
 
 class LoadingScreen {
 public:
@@ -91,8 +104,10 @@ private:
 
 int main(int argc, char* argv[])
 {
-    constexpr char usage[] = "Usage: nbody_viewer <trajectory.csv>\n";
-    if (argc != 2) {
+    constexpr char usage[] = "Usage: nbody_viewer <directory|trajectory.bin|trajectory.csv>\n"
+                             "       nbody_viewer --benchmark-load <trajectory.bin|trajectory.csv>\n";
+    const bool benchmark = argc == 3 && std::string_view(argv[1]) == "--benchmark-load";
+    if (argc != 2 && !benchmark) {
         std::cerr << usage;
         return 1;
     }
@@ -102,7 +117,17 @@ int main(int argc, char* argv[])
     }
 
     try {
-        const std::filesystem::path trajectory = argv[1];
+        if (benchmark) {
+            const std::filesystem::path trajectory = argv[2];
+            nbody::LoadTimes times;
+            auto frames = viewer::load_trajectory(trajectory, {}, &times);
+            const auto settings = nbody::load_view_settings(trajectory.parent_path());
+            const auto start = Clock::now();
+            const viewer::Camera camera(frames, settings.camera_fit);
+            print_load_times(times, Clock::now() - start, frames);
+            return 0;
+        }
+        const auto trajectory = viewer::preferred_trajectory(argv[1]);
         auto name = trajectory.parent_path().filename().u8string();
         if (name.empty() || name == ".") {
             name = trajectory.stem().u8string();
@@ -140,15 +165,21 @@ int main(int argc, char* argv[])
         std::unique_ptr<viewer::Renderer> renderer;
         try {
             loading.update(0, "Opening trajectory", true);
+            nbody::LoadTimes times;
             frames = viewer::load_trajectory(trajectory, [&](double fraction) {
-                loading.update(0.85 * fraction, "Reading trajectory");
-            });
+                loading.update(0.85 * fraction, "Loading trajectory");
+            }, &times);
             loading.update(0.85, "Reading viewer settings", true);
             settings = nbody::load_view_settings(trajectory.parent_path());
             loading.update(0.87, "Fitting camera", true);
+            const auto start = Clock::now();
+            Clock::duration progress_time{};
             camera.emplace(frames, settings.camera_fit, [&](double fraction) {
+                const auto progress_start = Clock::now();
                 loading.update(0.87 + 0.10 * fraction, "Fitting camera");
+                progress_time += Clock::now() - progress_start;
             });
+            print_load_times(times, Clock::now() - start - progress_time, frames);
             loading.update(0.97, "Preparing renderer", true);
             renderer = std::make_unique<viewer::Renderer>(settings.sphere_quality, *camera);
             loading.update(1, "Ready", true);
@@ -171,15 +202,15 @@ int main(int argc, char* argv[])
 
             const auto index = playback.index();
             std::ostringstream title;
-            title << name << " | Frame " << index << '/' << frames.size() - 1
-                  << " | t=" << std::fixed << std::setprecision(3) << frames[index].time
+            title << name << " | Step " << frames[index].step << '/' << frames.back().step
+                  << " | t=" << std::fixed << std::setprecision(3) << playback.frame().time
                   << " | " << std::defaultfloat << std::setprecision(4) << playback.speed()
                   << "x" << (playback.paused() ? " | Paused" : "");
             glfwSetWindowTitle(window.get(), title.str().c_str());
 
             int width, height;
             glfwGetFramebufferSize(window.get(), &width, &height);
-            renderer->draw(frames, index, *camera, settings, width, height);
+            renderer->draw(frames, index, playback.frame(), *camera, settings, width, height);
             glfwSwapBuffers(window.get());
             glfwPollEvents();
         }

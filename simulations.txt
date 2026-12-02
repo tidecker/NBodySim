@@ -1,93 +1,563 @@
+# Solar system with debris cloud: seven scenarios.
+# At 1x playback each runs for 30 seconds.
+# Copy into simulations.txt; batch execution clears previous generated outputs.
+# All positions, velocities and radii are specified before spatial_scale.
 
-# Binary star system
+
 [simulation]
-name = binary_no
+name = debris_no
 mode = random
 particles = 200
 random_color = 180, 180, 180
-spawn_radius = 5
+spawn_radius = 4
 spawn_center = 0, 0, 0
 dt = 0.001
-duration = 40
+duration = 30
 seed = 42
 spatial_scale = 10
 collisions = false
 min_radius = 0.005
-max_radius = 0.025
+max_radius = 0.015
 
-# First star
 [particle]
-name = YellowStar
+name = Sun
 mass = 5
-radius = 0.18
-position = -1, 0, 0
-velocity = 0, -1.118, 0
+radius = 0.15
+position = 0, 0, 0
+velocity = 0, 0, 0
 color = 255, 220, 50
-fixed = false
+fixed = true
 
-# Second star
 [particle]
-name = BlueStar
-mass = 5
-radius = 0.18
-position = 1, 0, 0
-velocity = 0, 1.118, 0
-color = 100, 180, 255
-fixed = false
-
-# Planet orbiting the first star
-[particle]
-name = RedPlanet
+name = BluePlanet
 mass = 0.03
 radius = 0.06
-position = -1.35, 0, 0
-velocity = 0, -4.898, 0
+position = 1, 0, 0
+velocity = 0, 2.23606798, 0
+color = 50, 130, 255
+fixed = false
+
+[particle]
+name = RedPlanet
+mass = 0.05
+radius = 0.08
+position = -1.5, 0, 0
+velocity = 0, -1.82574186, 0
 color = 255, 60, 60
 fixed = false
 
-# Planet orbiting the second star
 [particle]
 name = GreenPlanet
-mass = 0.03
-radius = 0.06
-position = 1.35, 0, 0
-velocity = 0, 4.898, 0
+mass = 0.04
+radius = 0.07
+position = 0, 2, 0
+velocity = -1.58113883, 0, 0
 color = 60, 255, 100
 fixed = false
 
-# Outer planet orbiting both stars
 [particle]
 name = PurplePlanet
-mass = 0.05
-radius = 0.08
-position = 4, 0, 0
-velocity = 0, 1.581, 0
+mass = 0.06
+radius = 0.09
+position = 0, -2.5, 0
+velocity = 1.41421356, 0, 0
 color = 185, 110, 255
 fixed = false
 
-# Outer inclined planet
 [particle]
 name = OrangePlanet
-mass = 0.05
-radius = 0.08
-position = 0, -5, 0
-velocity = 1.35, 0, 0.4
+mass = 0.04
+radius = 0.07
+position = 3, 0, 0
+velocity = 0, 1.29099445, 0
 color = 255, 155, 55
-fixed = false
-
-# Planet in a potentially unstable orbit
-[particle]
-name = CyanPlanet
-mass = 0.02
-radius = 0.05
-position = 0, 2, 0
-velocity = -2.236, 0, 0
-color = 80, 235, 235
 fixed = false
 
 [visualization]
 particle_size = 10
-sphere_quality = 24
+sphere_quality = 16
+trails = true
+trail_length = 256
+trail_width = 3
+camera_fit = initial
+min_sphere_pixels = 4
+
+
+[simulation]
+name = debris_elastic
+mode = random
+particles = 200
+random_color = 180, 180, 180
+spawn_radius = 4
+spawn_center = 0, 0, 0
+dt = 0.001
+duration = 30
+seed = 42
+spatial_scale = 10
+collisions = true
+collision_type = elastic
+min_radius = 0.005
+max_radius = 0.015
+
+[particle]
+name = Sun
+mass = 5
+radius = 0.15
+position = 0, 0, 0
+velocity = 0, 0, 0
+color = 255, 220, 50
+fixed = true
+
+[particle]
+name = BluePlanet
+mass = 0.03
+radius = 0.06
+position = 1, 0, 0
+velocity = 0, 2.23606798, 0
+color = 50, 130, 255
+fixed = false
+
+[particle]
+name = RedPlanet
+mass = 0.05
+radius = 0.08
+position = -1.5, 0, 0
+velocity = 0, -1.82574186, 0
+color = 255, 60, 60
+fixed = false
+
+[particle]
+name = GreenPlanet
+mass = 0.04
+radius = 0.07
+position = 0, 2, 0
+velocity = -1.58113883, 0, 0
+color = 60, 255, 100
+fixed = false
+
+[particle]
+name = PurplePlanet
+mass = 0.06
+radius = 0.09
+position = 0, -2.5, 0
+velocity = 1.41421356, 0, 0
+color = 185, 110, 255
+fixed = false
+
+[particle]
+name = OrangePlanet
+mass = 0.04
+radius = 0.07
+position = 3, 0, 0
+velocity = 0, 1.29099445, 0
+color = 255, 155, 55
+fixed = false
+
+[visualization]
+particle_size = 10
+sphere_quality = 16
+trails = true
+trail_length = 256
+trail_width = 3
+camera_fit = initial
+min_sphere_pixels = 4
+
+
+[simulation]
+name = debris_inelastic
+mode = random
+particles = 200
+random_color = 180, 180, 180
+spawn_radius = 4
+spawn_center = 0, 0, 0
+dt = 0.001
+duration = 30
+seed = 42
+spatial_scale = 10
+collisions = true
+collision_type = inelastic
+restitution = 0.4
+min_radius = 0.005
+max_radius = 0.015
+
+[particle]
+name = Sun
+mass = 5
+radius = 0.15
+position = 0, 0, 0
+velocity = 0, 0, 0
+color = 255, 220, 50
+fixed = true
+
+[particle]
+name = BluePlanet
+mass = 0.03
+radius = 0.06
+position = 1, 0, 0
+velocity = 0, 2.23606798, 0
+color = 50, 130, 255
+fixed = false
+
+[particle]
+name = RedPlanet
+mass = 0.05
+radius = 0.08
+position = -1.5, 0, 0
+velocity = 0, -1.82574186, 0
+color = 255, 60, 60
+fixed = false
+
+[particle]
+name = GreenPlanet
+mass = 0.04
+radius = 0.07
+position = 0, 2, 0
+velocity = -1.58113883, 0, 0
+color = 60, 255, 100
+fixed = false
+
+[particle]
+name = PurplePlanet
+mass = 0.06
+radius = 0.09
+position = 0, -2.5, 0
+velocity = 1.41421356, 0, 0
+color = 185, 110, 255
+fixed = false
+
+[particle]
+name = OrangePlanet
+mass = 0.04
+radius = 0.07
+position = 3, 0, 0
+velocity = 0, 1.29099445, 0
+color = 255, 155, 55
+fixed = false
+
+[visualization]
+particle_size = 10
+sphere_quality = 16
+trails = true
+trail_length = 256
+trail_width = 3
+camera_fit = initial
+min_sphere_pixels = 4
+
+
+[simulation]
+name = debris_merge
+mode = random
+particles = 200
+random_color = 180, 180, 180
+spawn_radius = 4
+spawn_center = 0, 0, 0
+dt = 0.001
+duration = 30
+seed = 42
+spatial_scale = 10
+collisions = true
+collision_type = merge
+min_radius = 0.005
+max_radius = 0.015
+
+[particle]
+name = Sun
+mass = 5
+radius = 0.15
+position = 0, 0, 0
+velocity = 0, 0, 0
+color = 255, 220, 50
+fixed = true
+
+[particle]
+name = BluePlanet
+mass = 0.03
+radius = 0.06
+position = 1, 0, 0
+velocity = 0, 2.23606798, 0
+color = 50, 130, 255
+fixed = false
+
+[particle]
+name = RedPlanet
+mass = 0.05
+radius = 0.08
+position = -1.5, 0, 0
+velocity = 0, -1.82574186, 0
+color = 255, 60, 60
+fixed = false
+
+[particle]
+name = GreenPlanet
+mass = 0.04
+radius = 0.07
+position = 0, 2, 0
+velocity = -1.58113883, 0, 0
+color = 60, 255, 100
+fixed = false
+
+[particle]
+name = PurplePlanet
+mass = 0.06
+radius = 0.09
+position = 0, -2.5, 0
+velocity = 1.41421356, 0, 0
+color = 185, 110, 255
+fixed = false
+
+[particle]
+name = OrangePlanet
+mass = 0.04
+radius = 0.07
+position = 3, 0, 0
+velocity = 0, 1.29099445, 0
+color = 255, 155, 55
+fixed = false
+
+[visualization]
+particle_size = 10
+sphere_quality = 16
+trails = true
+trail_length = 256
+trail_width = 3
+camera_fit = initial
+min_sphere_pixels = 4
+
+
+[simulation]
+name = debris_dense_merge
+mode = random
+particles = 400
+random_color = 180, 180, 180
+spawn_radius = 3
+spawn_center = 0, 0, 0
+dt = 0.001
+duration = 30
+seed = 42
+spatial_scale = 10
+collisions = true
+collision_type = merge
+min_radius = 0.01
+max_radius = 0.025
+
+[particle]
+name = Sun
+mass = 5
+radius = 0.15
+position = 0, 0, 0
+velocity = 0, 0, 0
+color = 255, 220, 50
+fixed = true
+
+[particle]
+name = BluePlanet
+mass = 0.03
+radius = 0.06
+position = 1, 0, 0
+velocity = 0, 2.23606798, 0
+color = 50, 130, 255
+fixed = false
+
+[particle]
+name = RedPlanet
+mass = 0.05
+radius = 0.08
+position = -1.5, 0, 0
+velocity = 0, -1.82574186, 0
+color = 255, 60, 60
+fixed = false
+
+[particle]
+name = GreenPlanet
+mass = 0.04
+radius = 0.07
+position = 0, 2, 0
+velocity = -1.58113883, 0, 0
+color = 60, 255, 100
+fixed = false
+
+[particle]
+name = PurplePlanet
+mass = 0.06
+radius = 0.09
+position = 0, -2.5, 0
+velocity = 1.41421356, 0, 0
+color = 185, 110, 255
+fixed = false
+
+[particle]
+name = OrangePlanet
+mass = 0.04
+radius = 0.07
+position = 3, 0, 0
+velocity = 0, 1.29099445, 0
+color = 255, 155, 55
+fixed = false
+
+[visualization]
+particle_size = 10
+sphere_quality = 16
+trails = true
+trail_length = 256
+trail_width = 3
+camera_fit = initial
+min_sphere_pixels = 4
+
+
+[simulation]
+name = debris_outer_cloud
+mode = random
+particles = 250
+random_color = 180, 180, 180
+spawn_radius = 2
+spawn_center = 5, 0, 0
+dt = 0.001
+duration = 30
+seed = 42
+spatial_scale = 10
+collisions = true
+collision_type = inelastic
+restitution = 0.4
+min_radius = 0.005
+max_radius = 0.02
+
+[particle]
+name = Sun
+mass = 5
+radius = 0.15
+position = 0, 0, 0
+velocity = 0, 0, 0
+color = 255, 220, 50
+fixed = true
+
+[particle]
+name = BluePlanet
+mass = 0.03
+radius = 0.06
+position = 1, 0, 0
+velocity = 0, 2.23606798, 0
+color = 50, 130, 255
+fixed = false
+
+[particle]
+name = RedPlanet
+mass = 0.05
+radius = 0.08
+position = -1.5, 0, 0
+velocity = 0, -1.82574186, 0
+color = 255, 60, 60
+fixed = false
+
+[particle]
+name = GreenPlanet
+mass = 0.04
+radius = 0.07
+position = 0, 2, 0
+velocity = -1.58113883, 0, 0
+color = 60, 255, 100
+fixed = false
+
+[particle]
+name = PurplePlanet
+mass = 0.06
+radius = 0.09
+position = 0, -2.5, 0
+velocity = 1.41421356, 0, 0
+color = 185, 110, 255
+fixed = false
+
+[particle]
+name = OrangePlanet
+mass = 0.04
+radius = 0.07
+position = 3, 0, 0
+velocity = 0, 1.29099445, 0
+color = 255, 155, 55
+fixed = false
+
+[visualization]
+particle_size = 10
+sphere_quality = 16
+trails = true
+trail_length = 256
+trail_width = 3
+camera_fit = initial
+min_sphere_pixels = 4
+
+
+[simulation]
+name = debris_moving_star
+mode = random
+particles = 200
+random_color = 180, 180, 180
+spawn_radius = 4
+spawn_center = 0, 0, 0
+dt = 0.001
+duration = 30
+seed = 42
+spatial_scale = 10
+collisions = true
+collision_type = merge
+min_radius = 0.005
+max_radius = 0.015
+
+[particle]
+name = Sun
+mass = 5
+radius = 0.15
+position = 0, 0, 0
+velocity = 0, 0, 0
+color = 255, 220, 50
+fixed = false
+
+[particle]
+name = BluePlanet
+mass = 0.03
+radius = 0.06
+position = 1, 0, 0
+velocity = 0, 2.23606798, 0
+color = 50, 130, 255
+fixed = false
+
+[particle]
+name = RedPlanet
+mass = 0.05
+radius = 0.08
+position = -1.5, 0, 0
+velocity = 0, -1.82574186, 0
+color = 255, 60, 60
+fixed = false
+
+[particle]
+name = GreenPlanet
+mass = 0.04
+radius = 0.07
+position = 0, 2, 0
+velocity = -1.58113883, 0, 0
+color = 60, 255, 100
+fixed = false
+
+[particle]
+name = PurplePlanet
+mass = 0.06
+radius = 0.09
+position = 0, -2.5, 0
+velocity = 1.41421356, 0, 0
+color = 185, 110, 255
+fixed = false
+
+[particle]
+name = OrangePlanet
+mass = 0.04
+radius = 0.07
+position = 3, 0, 0
+velocity = 0, 1.29099445, 0
+color = 255, 155, 55
+fixed = false
+
+[visualization]
+particle_size = 10
+sphere_quality = 16
 trails = true
 trail_length = 256
 trail_width = 3

@@ -9,6 +9,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace viewer {
 namespace {
@@ -138,7 +139,7 @@ void attribute(GLuint location, GLint size, GLsizei stride, std::size_t offset, 
     glVertexAttribDivisor(location, divisor);
 }
 
-Position palette(std::size_t id)
+Position palette(std::uint64_t id)
 {
     constexpr Position colors[] = {{0.39f, 0.82f, 1}, {1, 0.62f, 0.39f}, {0.53f, 0.95f, 0.66f},
         {0.83f, 0.67f, 1}, {1, 0.88f, 0.48f}, {1, 0.54f, 0.72f}};
@@ -146,8 +147,8 @@ Position palette(std::size_t id)
 }
 
 constexpr int grid_vertices = 44;
-enum DrawKind { reference, spheres, trails };
-enum Buffer { grid_buffer, mesh_buffer, index_buffer, sphere_buffer, trail_buffer };
+enum DrawKind { reference, spheres, trails, trail_head };
+enum Buffer { grid_buffer, mesh_buffer, index_buffer, sphere_buffer, trail_buffer, trail_head_buffer };
 
 } // namespace
 
@@ -165,8 +166,8 @@ Renderer::Renderer(unsigned quality, const Camera& camera) : program_(create_pro
     viewport_ = glGetUniformLocation(program_, "viewport");
     trail_width_ = glGetUniformLocation(program_, "trail_width");
 
-    glGenVertexArrays(3, arrays_);
-    glGenBuffers(5, buffers_);
+    glGenVertexArrays(4, arrays_);
+    glGenBuffers(6, buffers_);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glClearColor(0.035f, 0.05f, 0.08f, 1.0f);
@@ -217,27 +218,29 @@ Renderer::Renderer(unsigned quality, const Camera& camera) : program_(create_pro
     attribute(1, 4, sizeof(Sphere), offsetof(Sphere, center), 1);
     attribute(2, 3, sizeof(Sphere), offsetof(Sphere, color), 1);
 
-    glBindVertexArray(arrays_[trails]);
-    glBindBuffer(GL_ARRAY_BUFFER, buffers_[trail_buffer]);
-    attribute(0, 3, sizeof(Trail), offsetof(Trail, start), 1);
-    attribute(1, 3, sizeof(Trail), offsetof(Trail, end), 1);
-    attribute(2, 3, sizeof(Trail), offsetof(Trail, color), 1);
+    for (const auto [array, buffer] : {std::pair{trails, trail_buffer}, std::pair{trail_head, trail_head_buffer}}) {
+        glBindVertexArray(arrays_[array]);
+        glBindBuffer(GL_ARRAY_BUFFER, buffers_[buffer]);
+        attribute(0, 3, sizeof(Trail), offsetof(Trail, start), 1);
+        attribute(1, 3, sizeof(Trail), offsetof(Trail, end), 1);
+        attribute(2, 3, sizeof(Trail), offsetof(Trail, color), 1);
+    }
 }
 
 Renderer::~Renderer()
 {
-    glDeleteBuffers(5, buffers_);
-    glDeleteVertexArrays(3, arrays_);
+    glDeleteBuffers(6, buffers_);
+    glDeleteVertexArrays(4, arrays_);
     glDeleteProgram(program_);
 }
 
-void Renderer::draw(const std::vector<Frame>& frames, std::size_t index, const Camera& camera,
+void Renderer::draw(const std::vector<Frame>& frames, std::size_t index, const Frame& sample, const Camera& camera,
                     const nbody::ViewSettings& settings, int width, int height)
 {
     if (width <= 0 || height <= 0) {
         return;
     }
-    const auto& bodies = frames[index].bodies;
+    const auto& bodies = sample.bodies;
     if (bodies.size() > static_cast<std::size_t>(std::numeric_limits<GLsizei>::max())) {
         throw std::runtime_error("Too many particles to render in one frame");
     }
@@ -266,24 +269,43 @@ void Renderer::draw(const std::vector<Frame>& frames, std::size_t index, const C
     glUniform3f(color_, 0.3f, 0.55f, 1.0f);
     glDrawArrays(GL_LINES, grid_vertices + 4, 2);
 
-    if (settings.trails && index > 0) {
-        if (last_trail_index_ != index || last_trail_length_ != settings.trail_length) {
+    if (settings.trails) {
+        constexpr std::size_t budget = 200000;
+        const auto& base = frames[index];
+        const bool between_frames = sample.time > base.time;
+        double elapsed_steps = 0;
+        auto current_step = base.step;
+        if (between_frames) {
+            const auto& next = frames[index + 1];
+            const auto gap = next.step - base.step;
+            elapsed_steps = (sample.time - base.time) / (next.time - base.time) * gap;
+            current_step += elapsed_steps >= static_cast<double>(gap) ? gap :
+                static_cast<std::uint64_t>(elapsed_steps);
+        }
+        const auto cutoff = current_step - std::min<std::uint64_t>(current_step, settings.trail_length);
+        if (last_trail_index_ != index || last_trail_cutoff_ != cutoff) {
             trails_.clear();
-            const auto history = std::min(index, static_cast<std::size_t>(settings.trail_length));
-            constexpr std::size_t budget = 200000;
-            for (std::size_t offset = 0; offset < history && trails_.size() < budget; ++offset) {
-                const auto& previous = frames[index - offset - 1].bodies;
-                const auto& current = frames[index - offset].bodies;
-                auto a = previous.begin();
-                auto b = current.begin();
+            for (auto i = index; i > 0 && frames[i].step > cutoff && trails_.size() < budget; --i) {
+                const auto& previous = frames[i - 1];
+                const auto& current = frames[i];
+                const double clip = previous.step < cutoff
+                    ? static_cast<double>(cutoff - previous.step) / (current.step - previous.step) : 0;
+                auto a = previous.bodies.begin();
+                auto b = current.bodies.begin();
                 // IDs are sorted. A newly merged body has no match in the previous frame.
-                while (a != previous.end() && b != current.end() && trails_.size() < budget) {
+                while (a != previous.bodies.end() && b != current.bodies.end() && trails_.size() < budget) {
                     if (a->id < b->id) {
                         ++a;
                     } else if (b->id < a->id) {
                         ++b;
                     } else {
-                        trails_.push_back({a->position, b->position, a->color.value_or(palette(a->id))});
+                        auto start = a->position;
+                        if (clip != 0) {
+                            for (std::size_t axis = 0; axis < start.size(); ++axis) {
+                                start[axis] = static_cast<float>((1 - clip) * start[axis] + clip * b->position[axis]);
+                            }
+                        }
+                        trails_.push_back({start, b->position, a->color.value_or(palette(a->id))});
                         ++a;
                         ++b;
                     }
@@ -291,14 +313,34 @@ void Renderer::draw(const std::vector<Frame>& frames, std::size_t index, const C
             }
             upload(GL_ARRAY_BUFFER, buffers_[trail_buffer], trails_, GL_STREAM_DRAW);
             last_trail_index_ = index;
-            last_trail_length_ = settings.trail_length;
+            last_trail_cutoff_ = cutoff;
         }
         glUniform1i(kind_, trails);
         glBindVertexArray(arrays_[trails]);
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(trails_.size()));
+
+        if (between_frames) {
+            trail_head_.clear();
+            const double clip = elapsed_steps > settings.trail_length ? 1 - settings.trail_length / elapsed_steps : 0;
+            for (std::size_t i = 0; i < bodies.size() && trails_.size() + trail_head_.size() < budget; ++i) {
+                auto start = base.bodies[i].position;
+                const auto& body = bodies[i];
+                if (start != body.position) {
+                    if (clip != 0) {
+                        for (std::size_t axis = 0; axis < start.size(); ++axis) {
+                            start[axis] = static_cast<float>((1 - clip) * start[axis] + clip * body.position[axis]);
+                        }
+                    }
+                    trail_head_.push_back({start, body.position, body.color.value_or(palette(body.id))});
+                }
+            }
+            upload(GL_ARRAY_BUFFER, buffers_[trail_head_buffer], trail_head_, GL_STREAM_DRAW);
+            glBindVertexArray(arrays_[trail_head]);
+            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, static_cast<GLsizei>(trail_head_.size()));
+        }
     }
 
-    if (last_index_ != index) {
+    if (last_index_ != index || last_sample_time_ != sample.time) {
         spheres_.clear();
         spheres_.reserve(bodies.size());
         for (const auto& body : bodies) {
@@ -306,6 +348,7 @@ void Renderer::draw(const std::vector<Frame>& frames, std::size_t index, const C
         }
         upload(GL_ARRAY_BUFFER, buffers_[sphere_buffer], spheres_, GL_STREAM_DRAW);
         last_index_ = index;
+        last_sample_time_ = sample.time;
     }
     glUniform1i(kind_, spheres);
     glBindVertexArray(arrays_[spheres]);
