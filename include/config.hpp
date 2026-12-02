@@ -2,12 +2,14 @@
 
 #include "presets.hpp"
 #include "collisions.hpp"
+#include "execution.hpp"
 #include "view_settings.hpp"
 #include "trajectory.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,7 +18,6 @@ namespace nbody {
 
 struct Config {
     Mode mode = Mode::two_body;
-    bool help = false;
     bool progress = true;
     std::size_t particles = 2;
     double dt = 0.001;
@@ -33,7 +34,18 @@ struct Config {
     std::vector<Particle> manual_particles;
 };
 
-Config parse_config(int argc, char* argv[]);
+struct CommandLine {
+    Config simulation;
+    ExecutionSettings execution;
+    std::optional<std::filesystem::path> config_path;
+    std::optional<std::filesystem::path> benchmark_csv;
+    bool help = false;
+    bool detailed_metrics = false;
+    bool benchmark = false;
+    bool trajectory = true;
+};
+
+CommandLine parse_command_line(int argc, char* argv[]);
 
 struct NamedSimulation {
     std::string name;
@@ -42,6 +54,7 @@ struct NamedSimulation {
 };
 
 std::vector<NamedSimulation> load_batch(const std::filesystem::path& path);
+std::vector<NamedSimulation> parse_batch(std::istream& input, const std::filesystem::path& path);
 
 inline constexpr char usage[] =
     "Usage: nbody_sim [--mode MODE] [--particles N] [--dt DT]\n"
@@ -50,7 +63,10 @@ inline constexpr char usage[] =
     "                 [--restitution E] [--min-radius R] [--max-radius R] [--central-radius R]\n"
     "                 [--spawn-radius R] [--spawn-center X,Y,Z] [--spatial-scale S]\n"
     "                 [--output-format csv|binary|both] [--output-interval N]\n"
-    "       nbody_sim --config simulations.txt\n"
+    "       nbody_sim --config simulations.txt [execution options]\n"
+    "Execution options for either form:\n"
+    "  --backend serial|openmp|mpi|hybrid [--threads N (OpenMP and hybrid)]\n"
+    "  --metrics --benchmark --no-trajectory --benchmark-csv PATH\n"
     "Modes: two-body, random, solar-system, galaxy, collision, three-body\n"
     "Use [particle] sections in a batch configuration to add manual particles.\n";
 

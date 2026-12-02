@@ -1,6 +1,7 @@
 #include "csv.hpp"
 #include "playback.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -33,20 +34,24 @@ bool same_number(double a, double b)
     return a == b && std::signbit(a) == std::signbit(b);
 }
 
-void compare_frame(const TrajectoryFrame& expected, const TrajectoryFrame& actual)
+void compare_frame(const TrajectoryFrame& expected, const TrajectoryFrame& actual, double tolerance = 0)
 {
     require(expected.step == actual.step && same_number(expected.time, actual.time) &&
         expected.bodies.size() == actual.bodies.size(), "Frame metadata differs");
     for (std::size_t i = 0; i < expected.bodies.size(); ++i) {
         const auto& a = expected.bodies[i];
         const auto& b = actual.bodies[i];
-        require(a.id == b.id && a.color == b.color && same_number(a.radius, b.radius) &&
-            same_number(a.position.x, b.position.x) && same_number(a.position.y, b.position.y) &&
-            same_number(a.position.z, b.position.z), "Particle data differs");
+        const auto close = [=](double x, double y) {
+            return tolerance == 0 ? same_number(x, y) :
+                std::abs(x - y) <= tolerance * std::max({1.0, std::abs(x), std::abs(y)});
+        };
+        require(a.id == b.id && a.color == b.color && close(a.radius, b.radius) &&
+            close(a.position.x, b.position.x) && close(a.position.y, b.position.y) &&
+            close(a.position.z, b.position.z), "Particle data differs");
     }
 }
 
-void compare_files(const fs::path& full, const fs::path& subset, std::size_t interval)
+void compare_files(const fs::path& full, const fs::path& subset, std::size_t interval, double tolerance)
 {
     const auto expected = read(full);
     const auto actual = read(subset);
@@ -54,7 +59,7 @@ void compare_files(const fs::path& full, const fs::path& subset, std::size_t int
     for (std::size_t i = 0; i < expected.size(); ++i) {
         if (i % interval == 0 || i + 1 == expected.size()) {
             require(j < actual.size(), "Missing recorded frame");
-            compare_frame(expected[i], actual[j++]);
+            compare_frame(expected[i], actual[j++], tolerance);
         }
     }
     require(j == actual.size(), "Unexpected extra recorded frame");
@@ -164,8 +169,8 @@ void check_preference()
 int main(int argc, char* argv[])
 {
     try {
-        if (argc == 4) {
-            compare_files(argv[1], argv[2], std::stoull(argv[3]));
+        if (argc == 4 || argc == 5) {
+            compare_files(argv[1], argv[2], std::stoull(argv[3]), argc == 5 ? std::stod(argv[4]) : 0);
         } else {
             check_binary();
             check_playback();

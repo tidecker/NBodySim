@@ -41,9 +41,8 @@ void merge(Particle& a, const Particle& b, std::size_t id)
     a.radius = largest * std::cbrt(1 + ratio * ratio * ratio);
 }
 
-} // namespace
-
-CollisionCounts resolve_collisions(std::vector<Particle>& particles, const CollisionSettings& settings,
+template<bool measure_checks>
+CollisionCounts resolve(std::vector<Particle>& particles, const CollisionSettings& settings,
                         std::size_t& next_id)
 {
     const bool merging = settings.type == CollisionType::merge;
@@ -59,6 +58,9 @@ CollisionCounts resolve_collisions(std::vector<Particle>& particles, const Colli
                 if (a.fixed && b.fixed) {
                     ++j;
                     continue;
+                }
+                if constexpr (measure_checks) {
+                    ++counts.checks;
                 }
                 const Vec3 separation = b.position - a.position;
                 const double distance_squared = dot(separation, separation);
@@ -97,6 +99,15 @@ CollisionCounts resolve_collisions(std::vector<Particle>& particles, const Colli
             [](const Particle& a, const Particle& b) { return a.id < b.id; });
     }
     return counts;
+}
+
+} // namespace
+
+CollisionCounts resolve_collisions(std::vector<Particle>& particles, const CollisionSettings& settings,
+                                    std::size_t& next_id, bool measure_checks)
+{
+    return measure_checks ? resolve<true>(particles, settings, next_id)
+                          : resolve<false>(particles, settings, next_id);
 }
 
 } // namespace nbody

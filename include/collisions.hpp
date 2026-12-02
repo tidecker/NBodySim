@@ -2,6 +2,7 @@
 
 #include "particle.hpp"
 
+#include <cstdint>
 #include <vector>
 
 namespace nbody {
@@ -15,11 +16,12 @@ struct CollisionSettings {
 };
 
 struct CollisionCounts {
-    std::size_t collisions = 0;
-    std::size_t merges = 0;
+    std::uint64_t collisions = 0;
+    std::uint64_t merges = 0;
+    std::uint64_t checks = 0;
 };
 
 CollisionCounts resolve_collisions(std::vector<Particle>& particles, const CollisionSettings& settings,
-                        std::size_t& next_id);
+                                    std::size_t& next_id, bool measure_checks = false);
 
 } // namespace nbody

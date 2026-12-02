@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "benchmark.hpp"
 #include "simulation.hpp"
 #include "trajectory.hpp"
 
@@ -9,6 +10,7 @@
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <sstream>
@@ -186,14 +188,6 @@ void prepare_batch_output(const std::vector<nbody::NamedSimulation>& simulations
 using Clock = std::chrono::steady_clock;
 using Seconds = std::chrono::duration<double>;
 
-struct RunStats {
-    std::size_t particles;
-    nbody::CollisionCounts contacts;
-    Clock::duration calculation;
-    Clock::duration writing;
-    Clock::duration total;
-};
-
 void print_start(const nbody::Config& config, std::string_view name,
                  std::size_t index, std::size_t count)
 {
@@ -305,88 +299,187 @@ std::vector<nbody::Particle> initial_particles(const nbody::Config& config)
     return particles;
 }
 
-RunStats run_simulation(const nbody::Config& config, const std::optional<nbody::ViewSettings>& view,
-                        std::vector<nbody::Particle> initial = {}, Clock::duration preparation = {})
+std::vector<nbody::NamedSimulation> load_run_batch(const fs::path& path, nbody::MpiContext& mpi)
 {
+    if (!mpi.active() || mpi.size() == 1) {
+        return nbody::load_batch(path);
+    }
+    std::string text;
+    std::vector<nbody::NamedSimulation> simulations;
+    if (mpi.is_root()) {
+        std::ifstream file(path, std::ios::binary);
+        if (!file) {
+            throw std::runtime_error("Cannot open configuration file: " + path.string());
+        }
+        text.assign(std::istreambuf_iterator<char>(file), {});
+        std::istringstream input(text);
+        simulations = nbody::parse_batch(input, path);
+    }
+    mpi.broadcast_config(text);
+    if (!mpi.is_root()) {
+        std::istringstream input(text);
+        simulations = nbody::parse_batch(input, path);
+    }
+    return simulations;
+}
+
+nbody::RunMetrics run_simulation(const nbody::Config& config, const std::optional<nbody::ViewSettings>& view,
+                                 const nbody::CommandLine& command,
+                                 std::vector<nbody::Particle> initial = {}, Clock::duration preparation = {})
+{
+    auto* mpi = command.execution.mpi;
+    const bool root = !mpi || mpi->is_root();
+    if (mpi) {
+        mpi->begin_run(command.detailed_metrics);
+    }
     const auto run_start = Clock::now();
-    auto start = Clock::now();
-    if (initial.empty()) {
+    nbody::RunMetrics stats;
+    if (root && initial.empty()) {
         initial = initial_particles(config);
     }
+    if (mpi) {
+        stats.mpi_processes = mpi->size();
+        mpi->broadcast_particles(initial);
+    }
+    stats.initial_particles = initial.size();
     nbody::Simulation simulation(std::move(initial), config.collisions,
-                                 nbody::softening * config.spatial_scale);
-    auto simulation_time = Clock::now() - start + preparation;
+                                 nbody::softening * config.spatial_scale,
+                                 command.execution, command.detailed_metrics);
+    stats.calculation = Clock::now() - run_start + preparation;
+    const auto initialization = stats.calculation - simulation.metrics().gravity;
 
-    start = Clock::now();
-    const bool random_preset = config.mode == nbody::Mode::random || config.mode == nbody::Mode::galaxy ||
-        config.mode == nbody::Mode::solar_system || config.mode == nbody::Mode::collision;
-    nbody::TrajectoryWriter writer(config.output_dir, config.output_format, !config.manual_particles.empty(),
-                                   random_preset ? config.random_color : std::nullopt);
-    writer.write_frame(0, 0, simulation.particles());
-    auto output_time = Clock::now() - start;
-    const bool interactive = config.progress && is_terminal();
+    std::optional<nbody::TrajectoryWriter> writer;
+    if (root && command.trajectory) {
+        const auto start = Clock::now();
+        const bool random_preset = config.mode == nbody::Mode::random || config.mode == nbody::Mode::galaxy ||
+            config.mode == nbody::Mode::solar_system || config.mode == nbody::Mode::collision;
+        writer.emplace(config.output_dir, config.output_format, !config.manual_particles.empty(),
+                       random_preset ? config.random_color : std::nullopt);
+        writer->write_frame(0, 0, simulation.particles());
+        stats.writing = Clock::now() - start;
+    }
+    const bool show_progress = root && config.progress && !command.benchmark;
+    const bool interactive = show_progress && is_terminal();
     std::size_t progress_width = 0;
     auto next_update = Clock::now() + std::chrono::milliseconds(200);
     if (interactive && config.steps != 0) {
         print_progress(0, config.steps, Clock::now() - run_start + preparation, true, progress_width);
     }
 
-    for (std::size_t step = 0; step < config.steps; ++step) {
-        start = Clock::now();
-        simulation.advance(config.dt);
-        simulation_time += Clock::now() - start;
-
-        start = Clock::now();
-        const auto completed = step + 1;
-        if (completed == config.steps || completed % config.output_interval == 0) {
-            writer.write_frame(completed, static_cast<double>(completed) * config.dt,
-                               simulation.particles());
+    if (!writer && !interactive) {
+        const auto start = Clock::now();
+        for (std::size_t step = 0; step < config.steps; ++step) {
+            simulation.advance(config.dt);
         }
-        const auto now = Clock::now();
-        output_time += now - start;
-        if (interactive && now >= next_update && step + 1 < config.steps) {
-            print_progress(step + 1, config.steps, now - run_start + preparation, true, progress_width);
-            next_update = now + std::chrono::milliseconds(200);
+        stats.calculation += Clock::now() - start;
+    } else {
+        for (std::size_t step = 0; step < config.steps; ++step) {
+            auto start = Clock::now();
+            simulation.advance(config.dt);
+            auto now = Clock::now();
+            stats.calculation += now - start;
+
+            const auto completed = step + 1;
+            if (writer && (completed == config.steps || completed % config.output_interval == 0)) {
+                start = now;
+                writer->write_frame(completed, static_cast<double>(completed) * config.dt,
+                                    simulation.particles());
+                now = Clock::now();
+                stats.writing += now - start;
+            }
+            if (interactive && now >= next_update && completed < config.steps) {
+                print_progress(completed, config.steps, now - run_start + preparation, true, progress_width);
+                next_update = now + std::chrono::milliseconds(200);
+            }
         }
     }
 
-    start = Clock::now();
-    writer.close();
-    nbody::save_view_settings(config.output_dir, view);
-    output_time += Clock::now() - start;
-    const auto elapsed = Clock::now() - run_start + preparation;
-    if (config.progress) {
-        print_progress(config.steps, config.steps, elapsed, interactive, progress_width);
+    if (writer) {
+        const auto start = Clock::now();
+        writer->close();
+        nbody::save_view_settings(config.output_dir, view);
+        stats.writing += Clock::now() - start;
+    }
+    if (mpi) {
+        mpi->end_run();
+        stats.mpi = mpi->traffic();
+    }
+    stats.execution = Clock::now() - run_start + preparation;
+    if (show_progress) {
+        print_progress(config.steps, config.steps, stats.execution, interactive, progress_width);
+    }
+    stats.final_particles = simulation.particles().size();
+    stats.contacts = simulation.collision_counts();
+    stats.phases = simulation.metrics();
+    stats.phases.initialization = initialization;
+    if (command.detailed_metrics) {
+        stats.peak_memory_bytes = nbody::peak_process_memory();
+        const auto& threads = simulation.thread_metrics();
+        nbody::RankSample local{stats.phases.local_pair_evaluations, stats.peak_memory_bytes.value_or(0),
+            Seconds(stats.calculation).count(), Seconds(stats.mpi.communication).count(),
+            Seconds(stats.mpi.synchronization).count(), stats.phases.actual_threads,
+            Seconds(threads.reduction).count(), threads.pairs};
+        local.thread_pairs.resize(local.threads);
+        stats.ranks = mpi ? mpi->gather(local) : std::vector<nbody::RankSample>{local};
+    }
+    if (!root) {
+        return stats;
     }
 
-    const auto contacts = simulation.collision_counts();
-    if (config.output_format != nbody::OutputFormat::binary) {
+    if (writer && config.output_format != nbody::OutputFormat::binary) {
         std::cout << "Trajectory: " << config.output_dir / "trajectory.csv" << '\n';
     }
-    if (config.output_format != nbody::OutputFormat::csv) {
+    if (writer && config.output_format != nbody::OutputFormat::csv) {
         std::cout << "Trajectory: " << config.output_dir / "trajectory.bin" << '\n';
     }
-    std::cout << "Final particles: " << simulation.particles().size()
-              << " | Collisions: " << contacts.collisions << " | Merges: " << contacts.merges << '\n'
+    std::cout << "Final particles: " << stats.final_particles
+              << " | Collisions: " << stats.contacts.collisions << " | Merges: " << stats.contacts.merges << '\n'
               << std::fixed << std::setprecision(6)
-              << "Simulation time (s): " << Seconds(simulation_time).count() << '\n'
-              << "File-writing time (s): " << Seconds(output_time).count() << '\n'
-              << "Total execution time (s): " << Seconds(elapsed).count() << '\n'
+              << "Simulation time (s): " << Seconds(stats.calculation).count() << '\n'
+              << "File-writing time (s): " << Seconds(stats.writing).count() << '\n'
+              << "Total execution time (s): " << Seconds(stats.execution).count() << '\n'
               << std::defaultfloat;
-    return {simulation.particles().size(), contacts, simulation_time, output_time, elapsed};
+    if (command.detailed_metrics) {
+        nbody::print_metrics(stats, command);
+    }
+    return stats;
 }
 
 } // namespace
 
 int main(int argc, char* argv[])
 {
+    nbody::MpiContext mpi;
     try {
-        if (argc == 3 && std::string_view(argv[1]) == "--config") {
+        std::string_view requested_backend;
+        for (int i = 1; i + 1 < argc; ++i) {
+            if (std::string_view(argv[i]) == "--backend") {
+                requested_backend = argv[i + 1];
+            }
+        }
+        if (requested_backend == "hybrid" && !nbody::MpiContext::available()) {
+            throw std::invalid_argument("Hybrid backend requires NBODY_ENABLE_MPI=ON and NBODY_ENABLE_OPENMP=ON");
+        }
+        if (requested_backend == "mpi" || requested_backend == "hybrid") {
+            mpi.start(argc, argv);
+        }
+        auto command = nbody::parse_command_line(argc, argv);
+        if (command.help) {
+            if (mpi.is_root()) {
+                std::cout << nbody::usage;
+            }
+            return 0;
+        }
+        command.execution.mpi = mpi.active() ? &mpi : nullptr;
+        if (mpi.is_root() && command.benchmark_csv) {
+            nbody::check_benchmark_path(*command.benchmark_csv);
+        }
+        if (command.config_path) {
             const auto batch_start = Clock::now();
-            const auto simulations = nbody::load_batch(argv[2]);
+            const auto simulations = load_run_batch(*command.config_path, mpi);
             std::vector<std::vector<nbody::Particle>> prepared_particles(simulations.size());
             std::vector<Clock::duration> preparation(simulations.size());
-            for (std::size_t i = 0; i < simulations.size(); ++i) {
+            for (std::size_t i = 0; mpi.is_root() && i < simulations.size(); ++i) {
                 const auto& simulation = simulations[i];
                 const auto& config = simulation.config;
                 if (config.spatial_scale != 1 ||
@@ -400,15 +493,25 @@ int main(int argc, char* argv[])
                     }
                 }
             }
-            prepare_batch_output(simulations);
-            RunStats batch{};
+            if (mpi.is_root() && command.trajectory) {
+                prepare_batch_output(simulations);
+            }
+            nbody::RunMetrics batch;
             for (std::size_t i = 0; i < simulations.size(); ++i) {
                 const auto& simulation = simulations[i];
-                print_start(simulation.config, simulation.name, i + 1, simulations.size());
+                if (mpi.is_root()) {
+                    print_start(simulation.config, simulation.name, i + 1, simulations.size());
+                }
                 try {
-                    const auto stats = run_simulation(simulation.config, simulation.view,
+                    const auto stats = run_simulation(simulation.config, simulation.view, command,
                                                       std::move(prepared_particles[i]), preparation[i]);
-                    batch.particles += stats.particles;
+                    if (!mpi.is_root()) {
+                        continue;
+                    }
+                    if (command.benchmark_csv) {
+                        nbody::append_benchmark(stats, command, simulation.config, simulation.name);
+                    }
+                    batch.final_particles += stats.final_particles;
                     batch.contacts.collisions += stats.contacts.collisions;
                     batch.contacts.merges += stats.contacts.merges;
                     batch.calculation += stats.calculation;
@@ -417,8 +520,11 @@ int main(int argc, char* argv[])
                     throw std::runtime_error(simulation.name + ": " + error.what());
                 }
             }
+            if (!mpi.is_root()) {
+                return 0;
+            }
             std::cout << "\nBatch summary | Completed: " << simulations.size() << '/' << simulations.size()
-                      << " | Final particles: " << batch.particles
+                      << " | Final particles: " << batch.final_particles
                       << " | Collisions: " << batch.contacts.collisions
                       << " | Merges: " << batch.contacts.merges << '\n'
                       << std::fixed << std::setprecision(6)
@@ -426,18 +532,29 @@ int main(int argc, char* argv[])
                       << " | File writing (s): " << Seconds(batch.writing).count()
                       << " | Total execution (s): " << Seconds(Clock::now() - batch_start).count() << '\n';
         } else {
-            const auto config = nbody::parse_config(argc, argv);
-            if (config.help) {
-                std::cout << nbody::usage;
-                return 0;
-            }
+            const auto& config = command.simulation;
             const auto name = config.output_dir.filename().string();
-            print_start(config, name.empty() ? "single run" : name, 1, 1);
-            run_simulation(config, std::nullopt);
+            const auto label = name.empty() ? "single run" : name;
+            if (mpi.is_root()) {
+                print_start(config, label, 1, 1);
+            }
+            const auto stats = run_simulation(config, std::nullopt, command);
+            if (mpi.is_root() && command.benchmark_csv) {
+                nbody::append_benchmark(stats, command, config, label);
+            }
         }
         return 0;
     } catch (const std::exception& error) {
-        std::cerr << "nbody_sim: " << error.what() << "\n" << nbody::usage;
+        if (mpi.is_root()) {
+            std::cerr << "nbody_sim: " << error.what() << "\n" << nbody::usage << std::flush;
+        }
+        mpi.abort();
+        return 1;
+    } catch (...) {
+        if (mpi.is_root()) {
+            std::cerr << "nbody_sim: unexpected failure\n" << std::flush;
+        }
+        mpi.abort();
         return 1;
     }
 }

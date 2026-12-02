@@ -291,35 +291,93 @@ std::string output_name_key(std::string name)
 
 } // namespace
 
-Config parse_config(int argc, char* argv[])
+CommandLine parse_command_line(int argc, char* argv[])
 {
-    Config config;
+    CommandLine command;
+    auto& config = command.simulation;
     std::optional<std::size_t> particle_count;
+    bool has_simulation_options = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view option = argv[i];
         if (option == "--help" || option == "-h") {
-            config.help = true;
-            return config;
+            command.help = true;
+            return command;
+        }
+        if (option == "--metrics") {
+            command.detailed_metrics = true;
+            continue;
+        }
+        if (option == "--benchmark") {
+            command.benchmark = true;
+            continue;
+        }
+        if (option == "--no-trajectory") {
+            command.trajectory = false;
+            continue;
         }
         if (i + 1 == argc || std::string_view(argv[i + 1]).substr(0, 2) == "--") {
             throw std::invalid_argument("Missing value for " + std::string(option));
         }
         const std::string_view value = argv[++i];
-        if (option == "--output-dir") {
+        if (option == "--config") {
+            if (value.empty() || command.config_path) {
+                throw std::invalid_argument("--config requires one nonempty file path");
+            }
+            command.config_path = value;
+        } else if (option == "--backend") {
+            if (value == "serial") {
+                command.execution.backend = Backend::serial;
+            } else if (value == "openmp") {
+                command.execution.backend = Backend::openmp;
+            } else if (value == "mpi") {
+                command.execution.backend = Backend::mpi;
+            } else if (value == "hybrid") {
+                command.execution.backend = Backend::hybrid;
+            } else {
+                throw std::invalid_argument("--backend must be serial, openmp, mpi, or hybrid");
+            }
+        } else if (option == "--threads") {
+            const auto threads = parse_unsigned<unsigned>(value, option);
+            if (threads == 0 || threads > static_cast<unsigned>(std::numeric_limits<int>::max())) {
+                throw std::invalid_argument("--threads must be a positive integer in range");
+            }
+            command.execution.threads = static_cast<int>(threads);
+        } else if (option == "--benchmark-csv") {
+            if (value.empty()) {
+                throw std::invalid_argument("--benchmark-csv requires a nonempty file path");
+            }
+            command.benchmark_csv = value;
+            command.benchmark = true;
+        } else if (option == "--output-dir") {
             if (value.empty()) {
                 throw std::invalid_argument("--output-dir must be nonempty");
             }
             config.output_dir = value;
-        } else if (option == "--config") {
-            throw std::invalid_argument("--config must be used by itself with a file path");
+            has_simulation_options = true;
         } else if (option.substr(0, 2) == "--") {
             set_parameter(config, particle_count, option.substr(2), value);
+            has_simulation_options = true;
         } else {
             throw std::invalid_argument("Unknown option " + std::string(option));
         }
     }
-    validate(config, particle_count);
-    return config;
+    if (!uses_openmp(command.execution.backend) && command.execution.threads != 0) {
+        throw std::invalid_argument("--threads requires --backend openmp or hybrid");
+    }
+    if (command.execution.backend == Backend::openmp && !openmp_available()) {
+        throw std::invalid_argument("OpenMP backend unavailable. Build with NBODY_ENABLE_OPENMP=ON");
+    }
+    if (command.execution.backend == Backend::hybrid && !openmp_available()) {
+        throw std::invalid_argument("Hybrid backend requires NBODY_ENABLE_MPI=ON and NBODY_ENABLE_OPENMP=ON");
+    }
+    if (command.config_path && has_simulation_options) {
+        throw std::invalid_argument("--config accepts execution options only. Set simulation options in the file");
+    }
+    if (!command.config_path) {
+        validate(config, particle_count);
+    }
+    command.detailed_metrics |= command.benchmark;
+    return command;
 }
 
 std::vector<NamedSimulation> load_batch(const std::filesystem::path& path)
@@ -328,7 +386,11 @@ std::vector<NamedSimulation> load_batch(const std::filesystem::path& path)
     if (!input) {
         throw std::runtime_error("Cannot open configuration file: " + path.string());
     }
+    return parse_batch(input, path);
+}
 
+std::vector<NamedSimulation> parse_batch(std::istream& input, const std::filesystem::path& path)
+{
     std::vector<NamedSimulation> simulations;
     std::unordered_set<std::string> names;
     std::unordered_set<std::string> keys;

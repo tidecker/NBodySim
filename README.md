@@ -1,7 +1,33 @@
 # NBodySim
 
 NBodySim is a C++ N-body gravitational simulation project for USC CSCI 596.
-The sequential simulator writes trajectories for playback in the standalone 3D OpenGL viewer.
+The simulator runs serially by default and supports optional OpenMP, MPI, and hybrid MPI + OpenMP backends.
+It writes trajectories for playback in the standalone 3D OpenGL viewer.
+
+## Simulation Demonstrations
+
+<table>
+  <tr>
+    <td align="center">
+      <b>Gravitational Collapse and Merging</b><br>
+      <img src="docs/media/bang_collapse_merge.gif" width="450">
+    </td>
+    <td align="center">
+      <b>Galaxy Collision</b><br>
+      <img src="docs/media/galaxy_collide.gif" width="450">
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <b>Solar System Formation</b><br>
+      <img src="docs/media/solar_formation.gif" width="450">
+    </td>
+    <td align="center">
+      <b>Stellar Flyby</b><br>
+      <img src="docs/media/stellar_flyby.gif" width="450">
+    </td>
+  </tr>
+</table>
 
 ## Project layout
 
@@ -11,8 +37,8 @@ The sequential simulator writes trajectories for playback in the standalone 3D O
 | `include/` | Particle representation and module interfaces |
 | `visualization/` | Standalone OpenGL trajectory viewer |
 | `tests/` | Automated physics and integration tests |
-| `benchmarks/` | Future performance benchmarks |
-| `scripts/discovery/` | Future Slurm job scripts for USC's Discovery cluster |
+| `benchmarks/` | Discovery benchmark configurations |
+| `scripts/discovery/` | Headless build, test, and Slurm job workflows |
 | `simulations.txt` | Batch scenarios, including the preset demos and stress test |
 | `build/` | Generated CMake build tree on Windows and Linux |
 | `output/` | Default location for generated trajectories |
@@ -29,7 +55,7 @@ Use Developer PowerShell with the **Desktop development with C++** workload.
 The build below includes the simulator, tests, and 3D viewer.
 
 ```powershell
-cmake -S . -B build -DNBODY_BUILD_VIEWER=ON
+cmake -S . -B build -DNBODY_BUILD_VIEWER=ON -DNBODY_ENABLE_OPENMP=ON
 cmake --build build --config Release
 Push-Location build
 ctest -C Release --output-on-failure
@@ -41,15 +67,243 @@ Pop-Location
 
 ### Linux or Discovery command-line build
 
-Use GCC or Clang with Make or Ninja. On Discovery, use the available compiler and
-CMake modules. With the viewer disabled, the simulator and tests need only the C++ toolchain.
+Use GCC or Clang with Make or Ninja. On Discovery, load the available compiler and
+CMake modules. For an OpenMP build, select a compiler with its OpenMP runtime
+(for example, GCC with libgomp or Clang with libomp).
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNBODY_BUILD_VIEWER=OFF
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNBODY_BUILD_VIEWER=OFF -DNBODY_ENABLE_OPENMP=ON
 cmake --build build
 (cd build && ctest --output-on-failure)
 ./build/nbody_sim --mode random --particles 100 --steps 1000 --seed 42 --output-dir output/random
 ```
+
+Both parallel build options default to `OFF`. An executable built with either
+option still uses the original serial kernel when the backend is omitted or
+set to `serial`.
+
+### MPI on Linux, Discovery, or WSL
+
+Use a matching MPI compiler environment and process launcher. On Ubuntu or
+Ubuntu WSL, install `openmpi-bin` and `libopenmpi-dev` for Open MPI. Build and
+launch the Linux executable inside WSL. On Discovery, load the compiler,
+MPI, and CMake modules for the same toolchain and launch within your allocation.
+
+```sh
+cmake -S . -B build/mpi -DCMAKE_BUILD_TYPE=Release -DNBODY_ENABLE_MPI=ON -DNBODY_ENABLE_OPENMP=ON
+cmake --build build/mpi --parallel
+(cd build/mpi && ctest --output-on-failure)
+mpirun -np 4 ./build/mpi/nbody_sim --config simulations.txt --backend mpi
+mpirun -np 4 ./build/mpi/nbody_sim --config simulations.txt --backend hybrid --threads 8
+```
+
+Hybrid execution requires both `NBODY_ENABLE_MPI=ON` and `NBODY_ENABLE_OPENMP=ON`.
+Pure MPI builds can leave OpenMP off. Use a separate build directory for the
+Windows executable. For native Windows MPI, install the matching Microsoft
+MPI SDK and runtime and configure with `-DNBODY_ENABLE_MPI=ON`. Use
+`mpiexec -n 4` with the native executable. The MPI validation in this project
+was run on Open MPI in Ubuntu WSL. The tests register 1, 2, 4, and 8 ranks as
+allowed by CMake's detected `MPIEXEC_MAX_NUMPROCS`. With both dependencies
+enabled they also test hybrid execution with several rank and thread counts.
+
+The four-rank hybrid command requests eight threads **per rank**. Allocate
+32 CPU cores for that configuration. With Open MPI, use
+`--map-by slot:PE=8 --bind-to core` to give each rank eight cores, and
+`OMP_PLACES=cores OMP_PROC_BIND=close` to bind the OpenMP workers within its
+allocation. Adapt the placement flags to the launcher provided on your system.
+
+## Execution and benchmarking
+
+Execution options work with either a batch file or a single-run CLI command.
+Set simulation parameters inside the batch file when passing `--config`.
+Existing batch files work as written.
+
+| Option | Meaning |
+| --- | --- |
+| `--backend serial\|openmp\|mpi\|hybrid` | Choose the force backend. The default is `serial`. |
+| `--threads N` | Request a positive thread count per process for OpenMP or hybrid execution. Omit it to use the OpenMP runtime default, which can be set with `OMP_NUM_THREADS`. |
+| `--metrics` | Print detailed per-run phase timings, counters, and process memory. |
+| `--benchmark` | Enable detailed metrics and suppress terminal progress redraws. |
+| `--no-trajectory` | Run every calculation without writing trajectory files or sidecars. Batch cleanup is skipped, so previous playback files are preserved. |
+| `--benchmark-csv PATH` | Enable benchmark mode and append one record per completed simulation. Use a separate file from trajectory output. |
+
+```sh
+nbody_sim --config simulations.txt
+nbody_sim --config simulations.txt --backend serial
+nbody_sim --config simulations.txt --backend openmp --threads 8
+nbody_sim --config simulations.txt --backend serial --benchmark --no-trajectory --benchmark-csv benchmarks/results-v3.csv
+nbody_sim --config simulations.txt --backend openmp --threads 8 --benchmark --no-trajectory --benchmark-csv benchmarks/results-v3.csv
+mpirun -np 4 ./build/mpi/nbody_sim --config simulations.txt --backend mpi --benchmark --no-trajectory --benchmark-csv benchmarks/results-v3.csv
+mpirun -np 2 ./build/mpi/nbody_sim --config simulations.txt --backend hybrid --threads 4 --benchmark --no-trajectory --benchmark-csv benchmarks/results-v3.csv
+```
+
+On Windows PowerShell, use `.\build\Release\nbody_sim.exe` in place of
+`nbody_sim`. On Linux, use `./build/nbody_sim`. Use the same batch file, output
+policy, build type, and machine for comparisons. The CSV records the effective
+particle, seed, timestep, collision, spawn, and output settings, including
+ordered manual particle definitions. Keep the original configuration and note
+the compiler, hardware, and OpenMP environment alongside results when comparing
+machines or builds.
+
+- **Initialization** measures initial-condition generation and setup before the
+  first force call. **Gravity** includes the initial force call, each subsequent
+  force call, and OpenMP scratch setup and reduction. **Integration** covers
+  the two velocity/position update phases. **Collision processing** measures the
+  sequential overlap and resolution phase when enabled.
+- **Simulation time** includes initialization and calculations. **File-writing
+  time** includes creating trajectory files, formatting and writing frames, and
+  writing the view sidecar. **Execution time** is elapsed wall time for the run,
+  including trajectory output if enabled. Console summaries and benchmark
+  CSV export occur afterward. Batch elapsed time also includes batch setup.
+- **Force calls** are one initial evaluation plus one per integration step.
+  **Pair evaluations** sum `N × (N − 1) / 2` over those calls using the live
+  particle count at each call. **Interactions per second** divides that sum by
+  measured gravity time. The force kernel has no counter updates in its pair loop.
+- **Collision checks** count actual overlap tests, excluding fixed–fixed pairs
+  and including repeated passes. Resolved collisions, merges, and initial and
+  final particle counts are reported separately.
+- **Actual threads** is the largest team observed in a run. Small systems and
+  shrinking particle counts can use fewer workers than requested, and the
+  OpenMP runtime may limit team size. **Peak process memory** is the process
+  high-water working set on Windows or resident set on Linux. Batch runs share
+  a process, so a later run may report a peak reached during an earlier run.
+
+With `--metrics` or benchmark mode, MPI and hybrid add the process count, collective
+calls, logical communication bytes, and rank-level pair counts, calculation
+times, and peak memory. Min, max, and mean describe the distribution across
+ranks. The global pair count is the sum of the rank pair counts. Force calls
+and collisions are counted once for the simulation. The MPI backend uses one
+thread per rank.
+
+- **Communication time** is the largest rank total spent in blocking data
+  collectives, including any wait inside those calls. **Synchronization time**
+  is the largest wait at the end-of-run barrier. These times can overlap
+  reported phase times across ranks.
+- **Collective calls** count each in-run collective once, including the end
+  barrier. Logical bytes count the broadcast payload once per recipient and
+  one input acceleration buffer per rank for an all-reduce. This measures the
+  application's data volume. MPI's network traffic depends on its algorithm
+  and transport. Config distribution, the startup barrier, and the final
+  metrics gathers are outside these counters.
+- **Execution time** is rank zero's elapsed wall time through the end barrier
+  and any trajectory writes. **Simulation time** reports rank zero's
+  calculation time, including its force collectives. Rank calculation times
+  can include waiting for other ranks, including periods when rank zero is
+  writing output. Launcher startup and `MPI_Init` fall outside the run timings.
+
+Thread metrics include the requested team size if supplied, the peak observed
+team size on each rank, and pair counts by thread index. Total workers sums the
+rank-level peak team sizes. With dynamic teams or changing particle counts,
+those peaks can occur at different steps. Thread reduction time covers the
+local acceleration-buffer reduction through the OpenMP team join. The summary
+reports the largest accumulated reduction time across ranks, and the timer
+adds no measurement-only barrier. Both the local reduction and communication
+are included in the gravity phase.
+
+Benchmark CSVs now use **schema version 3**. It appends worker totals, rank
+team sizes, thread reduction times, and thread-level pair counts to the
+version 2 columns. Rank lists use `|`, and counts within a rank use `:`.
+A rank memory value of zero means the metric was unavailable. Use a new
+filename for v3. Attempted appends to v1 or v2 fail and preserve the existing
+logs.
+
+### Parallel force strategy
+
+The original serial kernel remains the baseline. OpenMP assigns the longer
+and shorter rows of the triangular pair loop cyclically to workers. Each
+unordered pair is evaluated once, and each worker accumulates both contributions
+in its own acceleration buffer. A barrier precedes the reduction, which sums
+worker contributions in thread order for each particle. Scratch storage is
+reused and scales as O(threads × particles). Independent integration updates
+also use OpenMP at 4,096 particles or more. Collision detection and resolution
+stay sequential.
+
+Thread startup, reduction, and memory traffic can outweigh the gains for small
+systems. Floating-point addition order changes with the number of workers, so
+parallel results are checked within tolerance. Over long chaotic runs, or near a
+collision threshold, even small rounding differences can change later outcomes.
+MPI divides the flattened upper triangle into contiguous ranges. Each rank
+evaluates either the floor or ceiling of the global pair count divided by
+the number of ranks, so a range can begin or end inside a triangular row.
+Each rank accumulates both contributions for its assigned pairs. One
+`MPI_Allreduce` sums the acceleration buffers for every force call with
+nonzero pair work. A one-rank MPI run uses the serial force kernel.
+
+Rank zero reads the batch file and broadcasts its contents. It generates the
+initial particle state and distributes positions, velocities, radii, masses,
+IDs, fixed flags, and colors. Each rank advances its replicated state with the
+same Velocity Verlet updates. When collisions are enabled, rank zero checks
+contacts and broadcasts a small change header each step. Resolved contacts
+trigger a state broadcast, including any changes to the particle count and IDs.
+Rank zero handles trajectory files, cleanup, console output, and benchmark
+export. Fatal errors abort the MPI job so peers can leave pending collectives.
+
+Hybrid execution subdivides each MPI rank's contiguous pair range among the
+actual OpenMP team. Threads on a rank receive pair counts that differ by at
+most one per force call. Each thread accumulates both contributions in its
+private buffer. The team reduces those buffers in thread order into one
+acceleration buffer and joins before the main thread calls `MPI_Allreduce`.
+This follows `MPI_THREAD_FUNNELED`. It also allows ranks with little work to
+use smaller teams while keeping the same MPI collectives. Rank-zero collision
+processing and particle broadcasts are shared with pure MPI.
+
+MPI replicates O(N) particle state on every rank. Hybrid adds
+O(threads × particles) scratch per rank. All-reduce traffic, thread reduction,
+and sequential collisions can limit scaling. Parallel summation can introduce
+roundoff differences across team sizes and backends.
+
+In a Windows Release test on an AMD Ryzen 9 9950X, 4,000 random particles
+with seed 42 and 120 steps took a median of 3.003 s for gravity in serial and
+0.459 s with eight OpenMP threads (6.55× speedup over three runs each).
+Trajectory output and collisions were disabled. Both backends performed
+121 force calls and 967,758,000 pair evaluations per run. Use the same
+`--mode random --particles 4000 --seed 42 --steps 120 --no-trajectory`
+arguments with the benchmark options above to repeat the comparison.
+
+### Preliminary MPI benchmark
+
+Ubuntu WSL, GCC Release, Open MPI 4.1.6, and AMD Ryzen 9 9950X. All backends
+used the same executable, 4,000 random particles, seed 42, and 120 steps,
+with collisions and trajectory output disabled. Each row is the median of
+three runs. OpenMP used `OMP_PLACES=cores` and `OMP_PROC_BIND=close`. MPI
+used `--bind-to core --map-by core`.
+
+| Backend | Workers | Gravity (s) | Execution (s) | MPI communication (s) | Execution speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Serial | 1 | 2.782 | 2.783 | 0 | 1.00× |
+| OpenMP | 8 threads | 0.565 | 0.569 | 0 | 4.90× |
+| MPI | 1 rank | 2.778 | 2.780 | 0 | 1.00× |
+| MPI | 2 ranks | 1.688 | 1.690 | 0.017 | 1.65× |
+| MPI | 4 ranks | 0.905 | 0.906 | 0.020 | 3.07× |
+| MPI | 8 ranks | 0.502 | 0.504 | 0.044 | 5.52× |
+
+Each run evaluated 967,758,000 pairs. This is a single-machine compute
+benchmark. Multi-node communication and collision-heavy runs have different
+scaling costs.
+
+### Affinity-controlled hybrid benchmark
+
+Ubuntu WSL, GCC 13.3 Release, Open MPI 4.1.6, and AMD Ryzen 9 9950X. All
+layouts ran the same build with 4,000 random particles, 120 steps, seed 42,
+collisions disabled, and trajectory output disabled. The table uses five
+trials per layout. Serial used CPU 0. Every parallel layout used the same
+eight WSL-reported cores (CPU IDs 0, 2, 4, 6, 8, 10, 12, and 14), with
+disjoint CPU masks per rank and OpenMP workers bound inside each mask.
+
+| Backend | Ranks × threads | Median execution (s) | Speedup | Parallel efficiency | MPI communication (s) | Share of execution |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Serial | 1 × 1 | 2.719 | 1.00× | 100.0% | 0 | 0% |
+| OpenMP | 1 × 8 | 0.421 | 6.46× | 80.7% | 0 | 0% |
+| MPI | 8 × 1 | 0.431 | 6.30× | 78.8% | 0.036 | 8.4% |
+| Hybrid | 2 × 4 | 0.512 | 5.30× | 66.3% | 0.035 | 6.8% |
+| Hybrid | 4 × 2 | 0.517 | 5.26× | 65.8% | 0.100 | 19.3% |
+
+Speedup uses median serial execution time divided by the layout's median
+execution time. Efficiency divides speedup by total workers. Communication
+share divides the median of the largest rank communication times by median
+execution time. It includes waiting inside collectives and excludes launcher
+startup. All 25 runs reported exactly 967,758,000 pairs. OpenMP had the shortest
+execution time in this single-node test.
 
 ## Command-line options
 
@@ -281,8 +535,9 @@ Use the included `simulations.txt` from the project root:
 .\build\Release\nbody_sim.exe --config simulations.txt
 ```
 
-On Linux, run `./build/nbody_sim --config simulations.txt`. Batch mode takes the
-configuration file as its only argument. The existing single-run flags remain available.
+On Linux, run `./build/nbody_sim --config simulations.txt`. Batch mode accepts
+execution and benchmark flags alongside `--config`. Put simulation settings
+in the batch file. The existing single-run flags remain available.
 
 ### Run and view the batch on Windows
 
@@ -514,4 +769,198 @@ $viewer = '.\build\visualization\Release\nbody_viewer.exe'
 & $viewer --benchmark-load build/bench-binary/trajectory.bin
 ```
 
-MPI, OpenMP, hybrid execution, and Discovery Slurm benchmarking are planned for later phases.
+## Deploy and benchmark on USC Discovery
+
+### 1. Transfer the repository
+
+Connect to the USC network as directed by CARC. From WSL in the local repository,
+set your NetID and use the transfer node to copy your working tree. The example
+uses scratch space for active work. Copy results you want to retain to project
+storage or back to your computer. [CARC Discovery setup and transfer guide](https://www.carc.usc.edu/user-guides/hpc-systems/discovery/getting-started-discovery)
+
+```sh
+NETID='your-netid'
+REMOTE_REPO="/scratch1/$NETID/NBodySim"
+ssh "$NETID@discovery.usc.edu" mkdir -p "$REMOTE_REPO"
+rsync -av --exclude=.git/ --exclude=build/ --exclude=output/ --exclude=saved_sim/ \
+  --exclude=.vs/ ./ "$NETID@hpc-transfer1.usc.edu:$REMOTE_REPO/"
+ssh "$NETID@discovery.usc.edu"
+```
+
+If the desired revision is already available from a remote Git repository,
+you can instead use `git clone YOUR_REPOSITORY_URL "$REMOTE_REPO"` on Discovery
+with a destination that has no checkout yet. Copying the working tree also
+transfers local changes.
+
+### 2. Verify your account, nodes, and modules
+
+On Discovery, use the following commands to identify your account, eligible
+partition, node core counts and memory, and installed compiler, MPI, and CMake
+modules. Select a compatible toolchain and use it for both building and
+submitting. For comparable runs, choose the same node type. Verify the
+launch plugin against both `srun --mpi=list` and your MPI module. CARC's
+MPI guide explains the `SLURM_MPI_TYPE` module setting and when a UCX transport
+override may be needed. [CARC job guide](https://www.carc.usc.edu/user-guides/hpc-systems/using-our-hpc-systems/running-jobs) · [CARC MPI guide](https://www.carc.usc.edu/user-guides/advanced-hpc-programming/mpi)
+
+```bash
+cd "/scratch1/$USER/NBodySim"
+myaccount
+sinfo -s
+noderes -c
+module avail
+
+ACCOUNT='your-project-account'
+PARTITION='your-eligible-cpu-partition'
+COMPILER_MODULE='verified-compiler-module'
+MPI_MODULE='verified-mpi-module'
+CMAKE_MODULE='verified-cmake-module'
+module purge
+module load "$COMPILER_MODULE" "$MPI_MODULE" "$CMAKE_MODULE"
+module list
+command -v cmake c++ mpicxx
+srun --mpi=list
+printf 'Module launcher setting: %s\n' "${SLURM_MPI_TYPE:-unset}"
+export NBODY_MPI_PLUGIN='verified-plugin'
+
+# Example time and per-node memory requests. Adjust to your allocation and workload.
+site=(--account="$ACCOUNT" --partition="$PARTITION" --time=00:30:00 --mem=4G)
+# If you have verified a common node feature, add it to every comparable job:
+# site+=(--constraint=verified-node-feature)
+export NBODY_RESULTS_DIR="$PWD/build/discovery-results"
+```
+
+Replace the placeholders and adjust the time and memory requests. The selected nodes
+must have room for `ceil(ranks / nodes) × threads` physical cores per node.
+Module names, available hardware, and usable job limits depend on your
+allocation. If your chosen toolchain provides the MPI wrapper under another
+name, set `MPICXX` before building.
+
+### 3. Build and test on a compute node
+
+```bash
+mkdir -p build
+sbatch --wait "${site[@]}" --export=ALL --nodes=1 --ntasks=8 --cpus-per-task=1 \
+  --threads-per-core=1 --job-name=nbody-build --output='build/discovery-build-%j.log' \
+  --wrap='bash scripts/discovery/build.sh all'
+```
+
+`build.sh all` builds Release with MPI, OpenMP, and tests enabled and the
+viewer disabled, then runs CTest in `build/discovery`. Use `build` or `test`
+in place of `all` to run just that phase. An optional second argument sets
+the build directory. Set `NBODY_BUILD_DIR` when submitting jobs from an
+alternate build. Keep the build and results directories on a filesystem
+shared by every allocated node. CTest uses the configured MPI launcher and caps registered
+layouts using the build allocation's task count. Choose a one-node allocation
+with eight available cores for the full suite. A different toolchain should
+use a fresh build directory to avoid cached compiler settings.
+
+### 4. Submit a run
+
+`submit.sh` takes backend, nodes, total ranks, threads per rank, and config.
+Pass site options after the config. Run this smoke benchmark first, then
+inspect its log for the actual rank count and binding masks before submitting
+multi-node runs. MPI and hybrid jobs require the verified `NBODY_MPI_PLUGIN`
+and check that the launch creates one communicator with the requested rank
+count before writing trajectories.
+The wrapper requests one hardware thread per core. The job binds ranks to
+cores and sets the OpenMP team size from the allocation. [Slurm CPU management](https://slurm.schedmd.com/cpu_management.html)
+
+```bash
+NBODY_BENCHMARK=1 NBODY_CASE=random_1000 \
+  bash scripts/discovery/submit.sh mpi 1 2 1 benchmarks/discovery.ini "${site[@]}"
+
+bash scripts/discovery/submit.sh serial 1 1 1 simulations.txt "${site[@]}"
+bash scripts/discovery/submit.sh openmp 1 1 8 simulations.txt "${site[@]}"
+bash scripts/discovery/submit.sh mpi 2 8 1 simulations.txt "${site[@]}"
+bash scripts/discovery/submit.sh hybrid 2 4 2 simulations.txt "${site[@]}"
+```
+
+The four simulation examples write trajectories. They are independent
+choices. Check the time limit and output space before running your full
+batch. Use `NBODY_TRAJECTORY=0` to run without trajectories.
+
+### 5. Run the benchmark sweeps
+
+`benchmarks/discovery.ini` provides fixed-seed runs from 1,000 to 8,000
+particles and a 4,000-particle collision comparison with matching initial
+conditions. Set `NBODY_BENCHMARK=1` for compute-only runs. The job disables
+trajectory output in benchmark mode. `NBODY_REPETITIONS` defaults to one.
+`NBODY_CASE` selects one simulation by name, and leaving it unset runs all cases.
+Choose the sweeps you need after validating the smoke run.
+
+```bash
+export NBODY_BENCHMARK=1 NBODY_REPETITIONS=5
+cfg=benchmarks/discovery.ini
+submit=(bash scripts/discovery/submit.sh)
+
+# Particle counts and collision cost at a fixed parallel layout.
+for case_name in random_1000 random_4000 random_8000 random_4000_collisions; do
+  NBODY_CASE="$case_name" "${submit[@]}" openmp 1 1 8 "$cfg" "${site[@]}"
+done
+
+# Strong scaling. Hold particle count and steps fixed, and vary workers.
+export NBODY_CASE=random_4000
+"${submit[@]}" serial 1 1 1 "$cfg" "${site[@]}"
+for workers in 2 4 8; do
+  "${submit[@]}" openmp 1 1 "$workers" "$cfg" "${site[@]}"
+  "${submit[@]}" mpi 1 "$workers" 1 "$cfg" "${site[@]}"
+done
+"${submit[@]}" hybrid 1 2 4 "$cfg" "${site[@]}"
+"${submit[@]}" hybrid 1 4 2 "$cfg" "${site[@]}"
+
+# Node-count comparison at the same total worker count.
+for nodes in 1 2; do
+  "${submit[@]}" mpi "$nodes" 8 1 "$cfg" "${site[@]}"
+  "${submit[@]}" hybrid "$nodes" 4 2 "$cfg" "${site[@]}"
+done
+
+# Weak scaling from 1,000 particles and one baseline worker.
+export NBODY_CASE=random_1000
+for workers in 1 2 4 8; do
+  NBODY_SCALING=weak NBODY_BASE_WORKERS=1 \
+    "${submit[@]}" mpi 1 "$workers" 1 "$cfg" "${site[@]}"
+done
+unset NBODY_BENCHMARK NBODY_REPETITIONS NBODY_CASE
+```
+
+Weak scaling chooses the nearest particle count whose `N(N−1)/2` pair
+count grows with the requested worker count. Thus the particle count grows
+roughly with the square root of the worker count. The job writes the resolved
+configuration alongside the results. Keep time step, step count, and seed
+fixed, and use the collision-disabled case for weak scaling. Compare medians
+of `execution_s`, check `pair_evaluations` and `total_workers`, and retain
+the hardware and affinity logs with the CSVs. Strong scaling uses
+`T_baseline / T_run` for speedup. For weak scaling from one worker, the same
+time ratio gives weak-scaling efficiency at approximately constant work per worker.
+
+### 6. Monitor jobs and retrieve results
+
+```bash
+squeue -u "$USER"
+JOB_ID=your-job-id
+sacct -j "$JOB_ID" --format=JobID,State,Elapsed,AllocCPUS,NodeList,ExitCode
+# Run only when you want to cancel that job:
+# scancel "$JOB_ID"
+```
+
+The submitter prints a unique job directory under `NBODY_RESULTS_DIR` or
+`build/discovery-results`. Look for `slurm-<jobid>.out` and `.err` there.
+Each attempt has an effective config, build and run environment logs, and
+`hardware.txt` with CPU and memory information per node. Each repetition has
+its own stdout, stderr, exit status, and raw `benchmark.csv` or `output/`.
+Slurm affinity masks are in `stderr.log`. A failed repetition stops the job
+and preserves any earlier results.
+
+To retrieve trajectories from Windows PowerShell, copy the repetition's
+`output` folder and point the viewer at a simulation directory inside it.
+The transfer includes any visualization sidecars. Use a fresh local destination.
+
+```powershell
+$NetId = 'your-netid'
+$RemoteOutput = '/scratch1/your-netid/NBodySim/build/discovery-results/your-job/your-attempt/rep-0001/output'
+scp -r "${NetId}@hpc-transfer1.usc.edu:${RemoteOutput}" .\discovery-output
+.\build\visualization\Release\nbody_viewer.exe .\discovery-output\your-simulation-name
+```
+
+Discovery execution and multi-node scaling still need to be verified with
+your allocation. CUDA is planned for a later phase.

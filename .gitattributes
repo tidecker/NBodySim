@@ -1,0 +1,2 @@
+scripts/discovery/*.sh text eol=lf
+scripts/discovery/*.slurm text eol=lf
