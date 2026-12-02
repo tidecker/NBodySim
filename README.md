@@ -60,13 +60,17 @@ cmake --build build
 | `--dt` | `0.001` | Positive time step in simulation units. |
 | `--steps` | `1000` | Number of integration steps. Use 0 to export the initial state alone. |
 | `--seed` | `42` | Unsigned 32-bit seed for random, solar-system, galaxy, and collision modes. |
+| `--spawn-radius` | | Positive radius for spherical spawning in random mode. |
+| `--spawn-center` | `0,0,0` | Comma-separated XYZ center for random spawning. |
+| `--spatial-scale` | `1` | Positive length scale for all initial conditions and gravitational softening. |
 | `--output-dir` | `output` | Destination directory, created if needed. |
 | `--help` | | Print usage. |
 | `--progress true\|false` | `true` | Show the progress bar and ETA. Use `--progress false` for benchmarking. |
 
 Each run writes `trajectory.csv` with columns `step,time,particle_id,x,y,z,radius`.
-Runs with manual particles append `red,green,blue` as integers from 0 to 255.
-Generated particles in a mixed run have three empty color fields. The viewer
+Runs with manual particles or a generated-particle color append
+`red,green,blue` as integers from 0 to 255.
+Particles without an assigned color have three empty color fields. The viewer
 uses the assigned colors for spheres and trails and its ID-based palette for
 particles without an assigned color.
 Frames start at step 0 and time 0. Each contains one row per live body in
@@ -132,6 +136,61 @@ steps, and up to four passes per step may leave residual overlap in dense
 systems. Choose a time step small enough to resolve encounters. Overlap
 correction can change gravitational potential energy.
 
+### Spawn region and spatial scale
+
+For `mode = random`, set `spawn_radius` to sample generated particle centers
+uniformly throughout a sphere. Set `spawn_center` to three comma-separated
+coordinates. With a center alone, the usual cube is translated to that center.
+Omitting both settings preserves the preset's existing seeded cube behavior.
+The spawn region applies to generated particles, including retries around
+manual bodies.
+
+In a random-mode `[simulation]` section, `velocity_mode = random` is the
+default and keeps the preset's seeded random velocities. With
+`velocity_mode = radial`, each generated particle starts with an outward
+velocity equal to its displacement from `spawn_center` (the origin by default)
+times `expansion_rate`. The rate defaults to 1 in radial mode and 0 in random
+velocity mode. In random velocity mode, an explicit rate adds the same outward
+component to the preset velocities.
+
+`velocity_noise` adds a vector of the specified magnitude in a seeded,
+uniformly random direction for each generated particle. It defaults to 0.
+Both numeric settings must be finite and nonnegative. These settings apply
+only to generated particles. The resulting velocities are multiplied by
+`spatial_scale` along with the initial positions.
+
+Set `random_color = 70, 160, 255` in `[simulation]` to use one RGB color for
+generated particles and their trails in the `random`, `galaxy`,
+`solar-system`, and `collision` modes. Each channel must be an integer from
+0 to 255. Manual particles keep their own `color` settings. Omit
+`random_color` to use the viewer's automatic palette for generated particles.
+
+Set `spatial_scale` in any mode. A factor `S` multiplies the spawn center and
+extent, all initial positions, physical radii, velocities, and gravitational
+softening by `S`, and multiplies all masses by `S³`. This preserves the
+gravitational motion up to the change in spatial units and numerical rounding,
+with the same time step and simulated duration. CSV positions and radii are
+written in the scaled units. The default `1` preserves the original units.
+
+```ini
+[simulation]
+name = spherical_cloud
+mode = random
+particles = 24
+spawn_radius = 1.5
+spawn_center = 0.3, -0.2, 0.1
+velocity_mode = radial
+expansion_rate = 0.25
+velocity_noise = 0.02
+random_color = 70, 160, 255
+spatial_scale = 10
+steps = 1000
+
+[visualization]
+camera_fit = initial
+min_sphere_pixels = 4
+```
+
 ### Manually defined particles
 
 Add `[particle]` sections after the batch `[simulation]` settings and before
@@ -148,7 +207,7 @@ seed settings apply to generated bodies.
 All bodies share the same gravity solver and collision settings. Initial
 placement keeps generated spheres clear of manual spheres, even with collisions
 disabled. In `random` mode, overlapping generated positions are resampled from
-the usual cube using the configured seed. If placement fails after 1,024
+the configured spawn region using the configured seed. If placement fails after 1,024
 retries for a particle, the batch stops before cleaning up previous results.
 Other presets shift the generated group along positive X when needed, preserving
 its internal layout and velocities. Manual positions stay as configured.
@@ -265,8 +324,9 @@ results already written by that batch remain.
 
 Each run prints its batch position, name, particle count, time step, total
 steps, simulated duration, and collision settings. The terminal progress line
-updates at most five times per second during steady execution and shows step
-count, elapsed time, and estimated time remaining. Redirected output gets one
+updates in place at most five times per second during steady execution. It
+adapts to the terminal width and shows the percentage, completed steps,
+elapsed time, and estimated time remaining. Redirected output gets one
 completion line per run. Add `progress = false` to a `[simulation]` section to
 disable its progress line while keeping the start and final statistics.
 
@@ -294,13 +354,20 @@ trails = true
 trail_length = 80
 sphere_quality = 12
 trail_width = 2
+camera_fit = full
+min_sphere_pixels = 3
 ```
 
 `particle_size` is an integer from 1 to 64 (default 8). It scales the drawn
 radius by `particle_size / 8`. `trails` is `true` or `false` (default false),
 `trail_length` is 1 to 256 recorded frame intervals (default 32),
 `trail_width` is 1 to 12 pixels (default 2), and `sphere_quality` is 4 to 32
-latitude subdivisions (default 10). Batch mode saves these settings in
+latitude subdivisions (default 10). `camera_fit = full` (default) frames the
+entire trajectory, and `camera_fit = initial` frames only the first snapshot.
+With initial fitting, bodies dispersing later may move outside the view.
+`min_sphere_pixels` sets a nominal minimum rendered sphere diameter in
+framebuffer pixels (an integer from 0 to 256, default 0 to disable).
+It changes rendering and picking only. Batch mode saves these settings in
 `trajectory.view.ini` beside the CSV. The viewer automatically loads the sidecar
 if present. A new run in the same directory without view settings clears the
 generated sidecar. View options never enter the gravitational solver.
@@ -354,7 +421,7 @@ camera. Press Esc to cancel. Playback starts automatically after loading, and
 the CSV closes as soon as it has been read. Loading errors appear in the
 window title and terminal.
 
-The perspective camera fits the full trajectory on opening. Zoom ranges from
+The perspective camera fits the trajectory using `camera_fit` on opening. Zoom ranges from
 0.001× to 1,000,000× relative to the fitted view, with clipping planes that
 adjust to viewing distance. To inspect a moving body at its current position,
 pause playback, point at it, and press C. The viewer uses instanced

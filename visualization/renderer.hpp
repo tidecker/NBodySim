@@ -34,6 +34,7 @@ private:
     unsigned buffers_[5]{};
     int sphere_indices_ = 0;
     int eye_, right_, up_, forward_, lens_, size_, kind_, color_, viewport_, trail_width_;
+    int min_sphere_pixels_;
     std::size_t last_index_ = static_cast<std::size_t>(-1);
     std::size_t last_trail_index_ = static_cast<std::size_t>(-1);
     unsigned last_trail_length_ = 0;

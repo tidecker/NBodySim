@@ -113,6 +113,73 @@ void check_mixed(Mode mode, std::size_t count)
     }
 }
 
+void check_spawn_region()
+{
+    const SpawnSettings spawn{2, Vec3{4, -2, 7}};
+    const Particle anchor{1, *spawn.center, {}, {}, 0.35, 0, true};
+    const RadiusSettings radii{0.02, 0.08, 0.07};
+    const auto mixed = make_mixed_initial_conditions(Mode::random, 500, 42, radii, {anchor}, spawn);
+    const auto repeat = make_mixed_initial_conditions(Mode::random, 500, 42, radii, {anchor}, spawn);
+    for (std::size_t i = 0; i + 1 < mixed.size(); ++i) {
+        const auto offset = mixed[i].position - *spawn.center;
+        const auto distance = std::sqrt(dot(offset, offset));
+        if (distance > *spawn.radius || distance < anchor.radius + mixed[i].radius ||
+            !equal(mixed[i].position, repeat[i].position)) {
+            throw std::runtime_error("Seeded mixed particles escaped or overlapped inside the spawn sphere");
+        }
+    }
+    const auto cube = make_initial_conditions(Mode::random, 10, 42);
+    const auto shifted = make_initial_conditions(Mode::random, 10, 42, {}, {std::nullopt, spawn.center});
+    for (std::size_t i = 0; i < cube.size(); ++i) {
+        auto expected = *spawn.center;
+        expected += cube[i].position;
+        if (!equal(shifted[i].position, expected) ||
+            !equal(cube[i].velocity, shifted[i].velocity)) {
+            throw std::runtime_error("spawn_center changed the legacy random distribution or velocities");
+        }
+    }
+}
+
+void check_spawn_velocities()
+{
+    SpawnSettings spawn{2, Vec3{4, -2, 7}};
+    const RadiusSettings radii{0.02, 0.08, 0.07};
+    const Particle anchor{1, *spawn.center, {1, 2, 3}, {}, 1, 0, true};
+    const auto generate = [&] {
+        return make_mixed_initial_conditions(Mode::random, 64, 42, radii, {anchor}, spawn);
+    };
+    const auto legacy = generate();
+    spawn.velocity_mode = VelocityMode::random;
+    const auto explicit_random = generate();
+    spawn.velocity_mode = VelocityMode::radial;
+    spawn.expansion_rate = 0.5;
+    const auto radial = generate();
+    spawn.velocity_noise = 0.125;
+    const auto noisy = generate();
+    const auto repeated = generate();
+    auto scaled = noisy;
+    scale_initial_conditions(scaled, 4);
+    const auto original = make_initial_conditions(Mode::random, 64, 42, radii, spawn);
+    bool retried = false;
+    for (std::size_t i = 0; i + 1 < radial.size(); ++i) {
+        const auto expected = (legacy[i].position - *spawn.center) * 0.5;
+        const auto noise = noisy[i].velocity - radial[i].velocity;
+        retried |= !equal(original[i].position, radial[i].position);
+        if (!equal(explicit_random[i].velocity, legacy[i].velocity) ||
+            !equal(noisy[i].position, legacy[i].position) ||
+            noisy[i].mass != legacy[i].mass || noisy[i].radius != legacy[i].radius ||
+            !equal(radial[i].velocity, expected) ||
+            std::abs(std::sqrt(dot(noise, noise)) - 0.125) > 1e-14 ||
+            !equal(noisy[i].velocity, repeated[i].velocity) ||
+            !equal(scaled[i].velocity, noisy[i].velocity * 4)) {
+            throw std::runtime_error("Generated velocities did not preserve seeded properties or follow spawn settings");
+        }
+    }
+    if (!retried || !equal(noisy.back().velocity, anchor.velocity)) {
+        throw std::runtime_error("Mixed velocity test did not retry spawning or changed a manual velocity");
+    }
+}
+
 } // namespace
 
 int main()
@@ -126,6 +193,8 @@ int main()
         check_mixed(Mode::solar_system, 9);
         check_mixed(Mode::galaxy, 16);
         check_mixed(Mode::collision, 21);
+        check_spawn_region();
+        check_spawn_velocities();
         check_invalid_count(Mode::solar_system, 1);
         check_invalid_count(Mode::galaxy, 1);
         check_invalid_count(Mode::collision, 1);

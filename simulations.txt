@@ -1,197 +1,95 @@
-# NBodySim test suite
-# Run from project root:
-#   .\build\Release\nbody_sim.exe --config simulations.txt
-# View sequentially:
-#   .\run_all.ps1 -ViewOnly
-# At 1x viewer speed, 1 simulated time unit = 1 real second.
-# Each scenario below lasts at least 10 seconds at 1x playback.
-# All scenarios start with 6 to 999 particles (including custom scenarios).
 
-
-
-# 9: Hand-authored system: a fixed central body and six colored orbiters
+# Binary star system
 [simulation]
-name = custom_orbiters
+name = binary_no
 mode = random
 particles = 200
-dt = 0.0005
-duration = 15
-collisions = true
-collision_type = elastic
-
-[particle]
-name = Anchor
-mass = 1
-radius = 0.12
-position = 0, 0, 0
-velocity = 0, 0, 0
-color = 255, 200, 80
-fixed = true
-
-[particle]
-name = Blue
-mass = 0.001
-radius = 0.04
-position = 0.65, 0, 0
-velocity = 0, 1.24, 0
-color = 70, 150, 255
-fixed = true
-
-[particle]
-name = Green
-mass = 0.001
-radius = 0.05
-position = 0, 0.9, 0
-velocity = -1.05, 0, 0
-color = 80, 230, 140
-fixed = true
-
-[particle]
-name = Red
-mass = 0.001
-radius = 0.06
-position = -1.2, 0, 0
-velocity = 0, -0.91, 0
-color = 255, 90, 90
-fixed = true
-
-[particle]
-name = Purple
-mass = 0.001
-radius = 0.04
-position = 0, -1.5, 0
-velocity = 0.82, 0, 0
-color = 185, 110, 255
-fixed = true
-
-[particle]
-name = Cyan
-mass = 0.001
-radius = 0.04
-position = 1.8, 0, 0
-velocity = 0, 0.73, 0.06
-color = 80, 235, 235
-fixed = true
-
-[particle]
-name = Orange
-mass = 0.001
-radius = 0.05
-position = 0, 2.1, 0
-velocity = -0.69, 0, 0.04
-color = 255, 155, 55
-fixed = true
-
-[visualization]
-particle_size = 9
-sphere_quality = 16
-trails = true
-trail_length = 200
-trail_width = 4
-
-# 10: Hand-authored fixed target and five incoming bodies, merge test
-[simulation]
-name = custom_merging_target
-mode = custom
-dt = 0.003
-duration = 12
-collisions = true
-collision_type = merge
-
-[particle]
-name = FixedTarget
-mass = 2
-radius = 0.25
-position = 0, 0, 0
-velocity = 0, 0, 0
-color = 255, 200, 90
-fixed = true
-
-[particle]
-name = IncomingRed
-mass = 0.08
-radius = 0.09
-position = -1.4, 0, 0
-velocity = 0.6, 0, 0
-color = 255, 70, 70
-fixed = false
-
-[particle]
-name = IncomingBlue
-mass = 0.08
-radius = 0.09
-position = 1.6, 0.05, 0
-velocity = -0.55, 0, 0
-color = 80, 140, 255
-fixed = false
-
-[particle]
-name = IncomingGreen
-mass = 0.08
-radius = 0.09
-position = 0, -1.8, 0
-velocity = 0, 0.5, 0
-color = 80, 230, 140
-fixed = false
-
-[particle]
-name = IncomingPurple
-mass = 0.08
-radius = 0.09
-position = 0, 1.9, 0.06
-velocity = 0, -0.5, 0
-color = 185, 110, 255
-fixed = false
-
-[particle]
-name = IncomingCyan
-mass = 0.08
-radius = 0.09
-position = 0, 0, 2.0
-velocity = 0, 0, -0.5
-color = 80, 235, 235
-fixed = false
-
-[visualization]
-particle_size = 9
-sphere_quality = 16
-trails = true
-trail_length = 160
-trail_width = 4
-
-[simulation]
-name = mixed_random
-mode = random
-particles = 24
+random_color = 180, 180, 180
+spawn_radius = 5
+spawn_center = 0, 0, 0
+dt = 0.001
+duration = 40
 seed = 42
-dt = 0.005
-duration = 2
-collisions = true
-collision_type = elastic
-
-[particle]
-name = Amber Anchor
-mass = 0.5
-radius = 0.22
-position = 0, 0, 0
-velocity = 0, 0, 0
-color = 255, 172, 54
-fixed = true
-
-[simulation]
-name = mixed_galaxy
-mode = galaxy
-particles = 48
-seed = 17
-dt = 0.005
-duration = 3
+spatial_scale = 10
 collisions = false
+min_radius = 0.005
+max_radius = 0.025
 
+# First star
 [particle]
-name = Passing Star
-mass = 0.15
-radius = 0.08
-position = -3, -2, 0.4
-velocity = 0.3, 0.65, 0
-color = 255, 110, 125
+name = YellowStar
+mass = 5
+radius = 0.18
+position = -1, 0, 0
+velocity = 0, -1.118, 0
+color = 255, 220, 50
 fixed = false
+
+# Second star
+[particle]
+name = BlueStar
+mass = 5
+radius = 0.18
+position = 1, 0, 0
+velocity = 0, 1.118, 0
+color = 100, 180, 255
+fixed = false
+
+# Planet orbiting the first star
+[particle]
+name = RedPlanet
+mass = 0.03
+radius = 0.06
+position = -1.35, 0, 0
+velocity = 0, -4.898, 0
+color = 255, 60, 60
+fixed = false
+
+# Planet orbiting the second star
+[particle]
+name = GreenPlanet
+mass = 0.03
+radius = 0.06
+position = 1.35, 0, 0
+velocity = 0, 4.898, 0
+color = 60, 255, 100
+fixed = false
+
+# Outer planet orbiting both stars
+[particle]
+name = PurplePlanet
+mass = 0.05
+radius = 0.08
+position = 4, 0, 0
+velocity = 0, 1.581, 0
+color = 185, 110, 255
+fixed = false
+
+# Outer inclined planet
+[particle]
+name = OrangePlanet
+mass = 0.05
+radius = 0.08
+position = 0, -5, 0
+velocity = 1.35, 0, 0.4
+color = 255, 155, 55
+fixed = false
+
+# Planet in a potentially unstable orbit
+[particle]
+name = CyanPlanet
+mass = 0.02
+radius = 0.05
+position = 0, 2, 0
+velocity = -2.236, 0, 0
+color = 80, 235, 235
+fixed = false
+
+[visualization]
+particle_size = 10
+sphere_quality = 24
+trails = true
+trail_length = 256
+trail_width = 3
+camera_fit = initial
+min_sphere_pixels = 4

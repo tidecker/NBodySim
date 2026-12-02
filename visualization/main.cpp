@@ -146,7 +146,7 @@ int main(int argc, char* argv[])
             loading.update(0.85, "Reading viewer settings", true);
             settings = nbody::load_view_settings(trajectory.parent_path());
             loading.update(0.87, "Fitting camera", true);
-            camera.emplace(frames, [&](double fraction) {
+            camera.emplace(frames, settings.camera_fit, [&](double fraction) {
                 loading.update(0.87 + 0.10 * fraction, "Fitting camera");
             });
             loading.update(0.97, "Preparing renderer", true);

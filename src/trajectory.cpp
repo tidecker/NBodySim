@@ -6,8 +6,9 @@
 
 namespace nbody {
 
-TrajectoryWriter::TrajectoryWriter(const std::filesystem::path& directory, bool write_color)
-    : write_color_(write_color)
+TrajectoryWriter::TrajectoryWriter(const std::filesystem::path& directory, bool write_color,
+                                   std::optional<std::array<unsigned, 3>> default_color)
+    : write_color_(write_color || default_color.has_value()), default_color_(default_color)
 {
     std::filesystem::create_directories(directory);
     file_.exceptions(std::ios::failbit | std::ios::badbit);
@@ -29,8 +30,9 @@ void TrajectoryWriter::write_frame(std::size_t step, double time,
         file_ << step << ',' << time << ',' << particle.id << ','
               << position.x << ',' << position.y << ',' << position.z << ',' << particle.radius;
         if (write_color_) {
-            if (particle.color) {
-                const auto& rgb = *particle.color;
+            const auto& color = particle.color ? particle.color : default_color_;
+            if (color) {
+                const auto& rgb = *color;
                 file_ << ',' << rgb[0] << ',' << rgb[1] << ',' << rgb[2];
             } else {
                 file_ << ",,,";

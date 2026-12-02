@@ -1,6 +1,6 @@
 add_executable(nbody_tests simulation_tests.cpp)
 target_link_libraries(nbody_tests PRIVATE nbody_core)
-foreach(test IN ITEMS force momentum energy orbit)
+foreach(test IN ITEMS force momentum energy orbit spatial_scale)
     add_test(NAME ${test} COMMAND nbody_tests ${test})
 endforeach()
 

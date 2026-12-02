@@ -3,7 +3,6 @@
 #include "physics.hpp"
 
 #include <cmath>
-#include <random>
 #include <utility>
 
 namespace nbody {
@@ -17,25 +16,9 @@ std::vector<Particle> make_two_body()
             {1, {0.5, 0, 0}, {0, speed, 0}}};
 }
 
-std::vector<Particle> make_random_system(std::size_t count, std::uint32_t seed)
-{
-    std::mt19937 engine(seed);
-    // Map raw engine values directly so the initial samples are portable.
-    const auto unit_sample = [&engine] { return engine() / 4294967296.0; };
-    std::vector<Particle> particles;
-    particles.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        particles.push_back({1.0 / static_cast<double>(count),
-                             {2 * unit_sample() - 1, 2 * unit_sample() - 1,
-                              2 * unit_sample() - 1},
-                             {0.2 * (unit_sample() - 0.5), 0.2 * (unit_sample() - 0.5),
-                              0.2 * (unit_sample() - 0.5)}});
-    }
-    return particles;
-}
-
-Simulation::Simulation(std::vector<Particle> particles, CollisionSettings collisions)
-    : particles_(std::move(particles)), collisions_(collisions), next_id_(particles_.size())
+Simulation::Simulation(std::vector<Particle> particles, CollisionSettings collisions, double softening_length)
+    : particles_(std::move(particles)), collisions_(collisions), next_id_(particles_.size()),
+      softening_length_(softening_length)
 {
     for (std::size_t id = 0; id < particles_.size(); ++id) {
         particles_[id].id = id;
@@ -43,7 +26,7 @@ Simulation::Simulation(std::vector<Particle> particles, CollisionSettings collis
             particles_[id].velocity = {};
         }
     }
-    compute_accelerations(particles_);
+    compute_accelerations(particles_, softening_length_);
 }
 
 void Simulation::advance(double dt)
@@ -61,7 +44,7 @@ void Simulation::advance(double dt)
         counts_.collisions += step.collisions;
         counts_.merges += step.merges;
     }
-    compute_accelerations(particles_);
+    compute_accelerations(particles_, softening_length_);
     for (auto& particle : particles_) {
         if (!particle.fixed) {
             particle.velocity += particle.acceleration * half_step;

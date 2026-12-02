@@ -112,6 +112,34 @@ position=-0.37,0,0
 velocity=-1,0,0
 color=200,100,0
 fixed=false
+
+[simulation]
+name=spatial
+mode=random
+particles=1
+steps=0
+spawn_radius=2
+spawn_center=10,20,30
+spatial_scale=4
+random_color=0, 255, 64
+[particle]
+name=anchor
+mass=1
+radius=0.125
+position=2,3,4
+velocity=0,0,0
+color=1,2,3
+fixed=true
+[visualization]
+camera_fit=initial
+min_sphere_pixels=6
+
+[simulation]
+name=colored_cloud
+mode=random
+particles=2
+steps=1
+random_color=0,0,0
 ]=])
     run_batch(0)
     if(NOT IS_DIRECTORY "${work}/saved_sim" OR EXISTS "${work}/output/stale" OR
@@ -163,6 +191,27 @@ fixed=false
     if(NOT impact_lines EQUAL 6 OR NOT merged_impact MATCHES "^1,0[.]02,3,.*,200,100,0$")
         message(FATAL_ERROR "Generated and manual bodies did not merge with the assigned color: ${impact}")
     endif()
+    file(STRINGS "${work}/output/spatial/trajectory.csv" spatial)
+    list(GET spatial 1 colored_generated)
+    list(GET spatial -1 scaled_manual)
+    file(STRINGS "${work}/output/spatial/trajectory.view.ini" spatial_view)
+    if(NOT colored_generated MATCHES "^0,0,0,.*,0,255,64$" OR
+       NOT scaled_manual STREQUAL "0,0,1,8,12,16,0.5,1,2,3" OR
+       NOT spatial_view MATCHES "camera_fit=initial;min_sphere_pixels=6$")
+        message(FATAL_ERROR "Incorrect spatial scaling or viewer settings: ${spatial} / ${spatial_view}")
+    endif()
+    file(STRINGS "${work}/output/colored_cloud/trajectory.csv" colored_cloud)
+    list(POP_FRONT colored_cloud colored_header)
+    list(LENGTH colored_cloud colored_rows)
+    if(NOT colored_header STREQUAL "step,time,particle_id,x,y,z,radius,red,green,blue" OR
+       NOT colored_rows EQUAL 4)
+        message(FATAL_ERROR "Unexpected CSV format for the colored cloud")
+    endif()
+    foreach(row IN LISTS colored_cloud)
+        if(NOT row MATCHES ",0,0,0$")
+            message(FATAL_ERROR "A generated particle lost its assigned color: ${row}")
+        endif()
+    endforeach()
     file(STRINGS "${work}/output/custom_off/trajectory.csv" custom_off)
     file(STRINGS "${work}/output/custom_on/trajectory.csv" custom_on)
     file(STRINGS "${work}/output/custom_single/trajectory.csv" custom_single)
@@ -231,6 +280,19 @@ else()
     check_invalid("[simulation]\nname=bad\nsteps=0\n[visualization]\ntrail_length=0\n" "trail_length must be an integer")
     check_invalid("[simulation]\nname=bad\nsteps=0\nmin_radius=0.1\n" "min_radius must not exceed max_radius")
     check_invalid("[simulation]\nname=bad\nsteps=0\nrestitution=1.1\n" "restitution must be at most 1")
+    check_invalid("[simulation]\nname=bad\nsteps=0\nspatial_scale=0\n" "spatial_scale must be finite and positive")
+    check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nspawn_radius=-2\n" "spawn_radius must be finite and positive")
+    check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nspawn_center=1,2\n" "spawn_center requires three")
+    check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nvelocity_mode=unknown\n" "velocity_mode must be random or radial")
+    check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nexpansion_rate=-1\n" "expansion_rate must be finite and nonnegative")
+    check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nvelocity_noise=-1\n" "velocity_noise must be finite and nonnegative")
+    check_invalid("[simulation]\nname=bad\nsteps=0\nvelocity_mode=random\n" "velocity_mode, expansion_rate, and velocity_noise require random mode")
+    check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nrandom_color=1,2\n" "random_color requires three")
+    check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nrandom_color=1,256,3\n" "random_color channels must be between")
+    check_invalid("[simulation]\nname=bad\nmode=random\nsteps=0\nrandom_color=-1,0,0\n" "Invalid unsigned integer for random_color")
+    check_invalid("[simulation]\nname=bad\nsteps=0\nspawn_radius=2\n" "spawn_radius and spawn_center require random mode")
+    check_invalid("[simulation]\nname=bad\nsteps=0\n[visualization]\ncamera_fit=last\n" "camera_fit must be initial or full")
+    check_invalid("[simulation]\nname=bad\nsteps=0\n[visualization]\nmin_sphere_pixels=257\n" "min_sphere_pixels must be an integer")
     set(custom "[simulation]\nname=bad\n${custom_header}")
     check_invalid("${custom}" "custom mode requires at least one")
     check_invalid("${custom}${anchor}${anchor}" "duplicate particle name")

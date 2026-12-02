@@ -42,6 +42,9 @@ double parse_number(std::string_view value, std::string_view option, bool allow_
     return number;
 }
 
+Vec3 parse_vector(std::string_view value, std::string_view key);
+std::array<unsigned, 3> parse_color(std::string_view value, std::string_view key);
+
 void set_parameter(Config& config, std::optional<std::size_t>& particle_count,
                    std::string_view key, std::string_view value)
 {
@@ -85,6 +88,26 @@ void set_parameter(Config& config, std::optional<std::size_t>& particle_count,
         config.radii.max_radius = parse_number(value, key, false);
     } else if (key == "central_radius" || key == "central-radius") {
         config.radii.central_radius = parse_number(value, key, false);
+    } else if (key == "spawn_radius" || key == "spawn-radius") {
+        config.spawn.radius = parse_number(value, key, false);
+    } else if (key == "spawn_center" || key == "spawn-center") {
+        config.spawn.center = parse_vector(value, key);
+    } else if (key == "velocity_mode") {
+        if (value == "random") {
+            config.spawn.velocity_mode = VelocityMode::random;
+        } else if (value == "radial") {
+            config.spawn.velocity_mode = VelocityMode::radial;
+        } else {
+            throw std::invalid_argument("velocity_mode must be random or radial");
+        }
+    } else if (key == "expansion_rate") {
+        config.spawn.expansion_rate = parse_number(value, key, true);
+    } else if (key == "velocity_noise") {
+        config.spawn.velocity_noise = parse_number(value, key, true);
+    } else if (key == "spatial_scale" || key == "spatial-scale") {
+        config.spatial_scale = parse_number(value, key, false);
+    } else if (key == "random_color") {
+        config.random_color = parse_color(value, key);
     } else {
         throw std::invalid_argument("Unknown setting " + std::string(key));
     }
@@ -115,6 +138,22 @@ void validate(Config& config, std::optional<std::size_t> particle_count)
     }
     if (!std::isfinite(config.dt * static_cast<double>(config.steps))) {
         throw std::invalid_argument("dt and steps yield a nonfinite end time");
+    }
+    if (config.mode != Mode::random &&
+        (config.spawn.velocity_mode || config.spawn.expansion_rate || config.spawn.velocity_noise)) {
+        throw std::invalid_argument("velocity_mode, expansion_rate, and velocity_noise require random mode");
+    }
+    if (config.spawn.radius || config.spawn.center) {
+        if (config.mode != Mode::random) {
+            throw std::invalid_argument("spawn_radius and spawn_center require random mode");
+        }
+        const auto center = config.spawn.center.value_or(Vec3{});
+        const auto extent = config.spawn.radius.value_or(1);
+        for (double coordinate : {center.x, center.y, center.z}) {
+            if (!std::isfinite((std::abs(coordinate) + extent) * config.spatial_scale)) {
+                throw std::invalid_argument("scaled spawn region is out of range");
+            }
+        }
     }
 }
 
@@ -177,6 +216,17 @@ Vec3 parse_vector(std::string_view value, std::string_view key)
     return {components[0], components[1], components[2]};
 }
 
+std::array<unsigned, 3> parse_color(std::string_view value, std::string_view key)
+{
+    return parse_triplet<unsigned>(value, key, [key](std::string_view field) {
+        const auto channel = parse_unsigned<unsigned>(field, key);
+        if (channel > 255) {
+            throw std::invalid_argument(std::string(key) + " channels must be between 0 and 255");
+        }
+        return channel;
+    });
+}
+
 void set_particle_parameter(Particle& particle, std::string& name,
                             std::string_view key, std::string_view value)
 {
@@ -194,13 +244,7 @@ void set_particle_parameter(Particle& particle, std::string& name,
     } else if (key == "velocity") {
         particle.velocity = parse_vector(value, key);
     } else if (key == "color") {
-        particle.color = parse_triplet<unsigned>(value, key, [](std::string_view field) {
-            const auto channel = parse_unsigned<unsigned>(field, "color");
-            if (channel > 255) {
-                throw std::invalid_argument("color channels must be between 0 and 255");
-            }
-            return channel;
-        });
+        particle.color = parse_color(value, key);
     } else if (key == "fixed") {
         if (value != "true" && value != "false") {
             throw std::invalid_argument("fixed must be true or false");

@@ -10,7 +10,14 @@ int main()
         {0, {{{0, 0, 0}, 0.1f, 0}, {{8, 2, 4}, 0.2f, 1}}},
         {1, {{{0, 0, 0}, 0.1f, 0}, {{10, 3, 5}, 0.2f, 1}}}
     };
+    auto initial_frames = frames;
     Camera camera(frames);
+    const Camera initial_camera(initial_frames, nbody::CameraFit::initial);
+    if (!(initial_camera.scene_radius() < camera.scene_radius()) ||
+        initial_frames[1].bodies[1].position != initial_camera.scene_position({10, 3, 5})) {
+        std::cerr << "Initial fit used later bounds or failed to transform later frames\n";
+        return 1;
+    }
     const auto origin = camera.scene_position({0, 0, 0});
     if (origin == Position{} || frames[0].bodies[0].position != origin ||
         frames[1].bodies[0].position != origin ||
@@ -33,6 +40,13 @@ int main()
     const auto wide = camera.view(1);
     if (!(wide.far_plane > 3200 && wide.near_plane < 3199)) {
         std::cerr << "Wide view has incorrect clipping planes\n";
+        return 1;
+    }
+    camera.reset();
+    camera.focus(inspection, 325, 240, 640, 480, 1, 16);
+    const auto enlarged = camera.view(640.0 / 480);
+    if (std::hypot(enlarged.eye[0], enlarged.eye[1], enlarged.eye[2]) > 0.004) {
+        std::cerr << "The sphere's minimum pixel diameter was ignored during picking\n";
         return 1;
     }
 }

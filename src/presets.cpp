@@ -18,17 +18,83 @@ double sample(std::mt19937& engine)
     return engine() / 4294967296.0;
 }
 
-void center_system(std::vector<Particle>& particles)
+Vec3 sample_spawn(std::mt19937& engine, const SpawnSettings& spawn)
+{
+    const auto center = spawn.center.value_or(Vec3{});
+    if (!spawn.radius) {
+        return {center.x + (2 * sample(engine) - 1), center.y + (2 * sample(engine) - 1),
+                center.z + (2 * sample(engine) - 1)};
+    }
+    const double z = 2 * sample(engine) - 1;
+    const double angle = tau * sample(engine);
+    const double distance = *spawn.radius * std::cbrt(sample(engine));
+    const double xy = std::sqrt(1 - z * z);
+    return {center.x + distance * xy * std::cos(angle),
+            center.y + distance * xy * std::sin(angle), center.z + distance * z};
+}
+
+std::vector<Particle> make_random_system(std::size_t count, std::uint32_t seed,
+                                         const SpawnSettings& spawn)
+{
+    std::mt19937 engine(seed);
+    std::vector<Particle> particles;
+    particles.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        particles.push_back({1.0 / static_cast<double>(count), sample_spawn(engine, spawn),
+                             {0.2 * (sample(engine) - 0.5), 0.2 * (sample(engine) - 0.5),
+                              0.2 * (sample(engine) - 0.5)}});
+    }
+    return particles;
+}
+
+void apply_spawn_velocities(std::vector<Particle>& particles, std::uint32_t seed,
+                            const SpawnSettings& spawn)
+{
+    const bool radial = spawn.velocity_mode == VelocityMode::radial;
+    const double expansion = spawn.expansion_rate.value_or(radial ? 1 : 0);
+    const double noise = spawn.velocity_noise.value_or(0);
+    if (!radial && expansion == 0 && noise == 0) {
+        return;
+    }
+
+    // Keep noise draws independent of the existing position, velocity, and radius streams.
+    std::mt19937 engine(seed ^ 0xc2b2ae35u);
+    const auto center = spawn.center.value_or(Vec3{});
+    for (auto& particle : particles) {
+        if (radial) {
+            particle.velocity = {};
+        }
+        if (expansion != 0) {
+            particle.velocity += (particle.position - center) * expansion;
+        }
+        if (noise != 0) {
+            const double z = 2 * sample(engine) - 1;
+            const double angle = tau * sample(engine);
+            const double xy = std::sqrt(1 - z * z);
+            particle.velocity += Vec3{xy * std::cos(angle), xy * std::sin(angle), z} * noise;
+        }
+        const auto& velocity = particle.velocity;
+        if (!std::isfinite(velocity.x) || !std::isfinite(velocity.y) || !std::isfinite(velocity.z)) {
+            throw std::invalid_argument("generated initial velocity is out of range");
+        }
+    }
+}
+
+void center_system(std::vector<Particle>& particles, bool center_positions = true)
 {
     Vec3 position{}, velocity{};
     double mass = 0;
     for (const auto& p : particles) {
-        position += p.position * p.mass;
+        if (center_positions) {
+            position += p.position * p.mass;
+        }
         velocity += p.velocity * p.mass;
         mass += p.mass;
     }
     for (auto& p : particles) {
-        p.position = p.position - position * (1 / mass);
+        if (center_positions) {
+            p.position = p.position - position * (1 / mass);
+        }
         p.velocity = p.velocity - velocity * (1 / mass);
     }
 }
@@ -78,6 +144,11 @@ std::vector<Particle> make_collision(std::size_t count, std::mt19937& engine)
 }
 }
 
+std::vector<Particle> make_random_system(std::size_t count, std::uint32_t seed)
+{
+    return make_random_system(count, seed, {});
+}
+
 Mode parse_mode(std::string_view name)
 {
     if (name == "two-body") return Mode::two_body;
@@ -120,12 +191,13 @@ void validate_particle_count(Mode mode, std::size_t count)
     }
 }
 
-static std::vector<Particle> make_preset(Mode mode, std::size_t count, std::uint32_t seed)
+static std::vector<Particle> make_preset(Mode mode, std::size_t count, std::uint32_t seed,
+                                         const SpawnSettings& spawn)
 {
     std::mt19937 engine(seed);
     switch (mode) {
     case Mode::two_body: return make_two_body();
-    case Mode::random: return make_random_system(count, seed);
+    case Mode::random: return make_random_system(count, seed, spawn);
     case Mode::solar_system: return make_disk(count, engine, true);
     case Mode::galaxy: return make_disk(count, engine, false);
     case Mode::collision: return make_collision(count, engine);
@@ -139,11 +211,12 @@ static std::vector<Particle> make_preset(Mode mode, std::size_t count, std::uint
     throw std::invalid_argument("Unknown mode");
 }
 
-std::vector<Particle> make_initial_conditions(Mode mode, std::size_t count, std::uint32_t seed,
-                                              RadiusSettings radii)
+static std::vector<Particle> make_base_initial_conditions(Mode mode, std::size_t count,
+                                                         std::uint32_t seed, RadiusSettings radii,
+                                                         const SpawnSettings& spawn)
 {
     validate_particle_count(mode, count);
-    auto particles = make_preset(mode, count, seed);
+    auto particles = make_preset(mode, count, seed, spawn);
     const bool disk = mode == Mode::solar_system || mode == Mode::galaxy;
     const bool fixed = radii.min_radius == radii.max_radius ||
                        mode == Mode::two_body || mode == Mode::three_body;
@@ -178,16 +251,27 @@ std::vector<Particle> make_initial_conditions(Mode mode, std::size_t count, std:
         apply_radii(disk ? 1 : 0, count);
     }
     if (!fixed) {
-        center_system(particles);
+        const bool explicit_spawn = mode == Mode::random && (spawn.radius || spawn.center);
+        center_system(particles, !explicit_spawn);
+    }
+    return particles;
+}
+
+std::vector<Particle> make_initial_conditions(Mode mode, std::size_t count, std::uint32_t seed,
+                                              RadiusSettings radii, SpawnSettings spawn)
+{
+    auto particles = make_base_initial_conditions(mode, count, seed, radii, spawn);
+    if (mode == Mode::random) {
+        apply_spawn_velocities(particles, seed, spawn);
     }
     return particles;
 }
 
 std::vector<Particle> make_mixed_initial_conditions(Mode mode, std::size_t count, std::uint32_t seed,
                                                    RadiusSettings radii,
-                                                   const std::vector<Particle>& manual)
+                                                   const std::vector<Particle>& manual, SpawnSettings spawn)
 {
-    auto generated = make_initial_conditions(mode, count, seed, radii);
+    auto generated = make_base_initial_conditions(mode, count, seed, radii, spawn);
     if (mode == Mode::random) {
         std::mt19937 engine(seed ^ 0x85ebca6bu);
         for (auto& particle : generated) {
@@ -200,10 +284,10 @@ std::vector<Particle> make_mixed_initial_conditions(Mode mode, std::size_t count
                 if (attempt == 1024) {
                     throw std::invalid_argument("cannot place a random particle outside manual bodies after 1024 retries");
                 }
-                particle.position = {2 * sample(engine) - 1, 2 * sample(engine) - 1,
-                                     2 * sample(engine) - 1};
+                particle.position = sample_spawn(engine, spawn);
             }
         }
+        apply_spawn_velocities(generated, seed, spawn);
     } else {
         // Each pair forbids an interval of X translations where its spheres overlap.
         std::vector<std::pair<double, double>> forbidden;
@@ -244,5 +328,32 @@ std::vector<Particle> make_mixed_initial_conditions(Mode mode, std::size_t count
     }
     generated.insert(generated.end(), manual.begin(), manual.end());
     return generated;
+}
+
+void scale_initial_conditions(std::vector<Particle>& particles, double scale)
+{
+    if (scale == 1) {
+        return;
+    }
+    const double mass_scale = scale * scale * scale;
+    const double scaled_softening = softening * scale;
+    if (!(scale > 0) || !std::isnormal(mass_scale) ||
+        !std::isnormal(scaled_softening * scaled_softening * scaled_softening)) {
+        throw std::invalid_argument("spatial_scale is outside the supported numeric range");
+    }
+    const auto finite = [](Vec3 value) {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    };
+    for (auto& particle : particles) {
+        particle.position = particle.position * scale;
+        particle.velocity = particle.velocity * scale;
+        particle.radius *= scale;
+        particle.mass *= mass_scale;
+        if (!finite(particle.position) || !finite(particle.velocity) ||
+            !std::isfinite(particle.radius) || particle.radius <= 0 ||
+            !std::isfinite(particle.mass) || particle.mass <= 0) {
+            throw std::invalid_argument("spatial_scale produces an out-of-range particle");
+        }
+    }
 }
 }

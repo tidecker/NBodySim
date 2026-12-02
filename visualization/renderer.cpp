@@ -21,18 +21,18 @@ layout(location = 2) in vec3 color;
 uniform vec3 eye, right, up, forward;
 uniform vec3 lens;
 uniform int kind;
-uniform float sphere_scale, trail_width;
+uniform float sphere_scale, trail_width, min_sphere_pixels;
 uniform vec2 viewport;
 uniform vec3 reference_color;
 out vec3 normal;
 out vec3 base_color;
+const float focal_length = 2.41421356237;
 
 vec4 project_position(vec3 position) {
     vec3 offset = position - eye;
     float depth = dot(offset, forward);
-    float f = 2.41421356237;
     float n = lens.y, far_plane = lens.z;
-    return vec4(f * dot(offset, right) / lens.x, f * dot(offset, up),
+    return vec4(focal_length * dot(offset, right) / lens.x, focal_length * dot(offset, up),
         ((far_plane + n) * depth - 2.0 * far_plane * n) / (far_plane - n), depth);
 }
 
@@ -40,7 +40,10 @@ void main() {
     base_color = kind == 0 ? reference_color : color;
     normal = vertex;
     if (kind == 1) {
-        gl_Position = project_position(body.xyz + vertex * (body.w * sphere_scale));
+        float depth = dot(body.xyz - eye, forward);
+        float minimum_radius = depth * min_sphere_pixels / (focal_length * viewport.y);
+        float radius = max(body.w * sphere_scale, minimum_radius);
+        gl_Position = project_position(body.xyz + vertex * radius);
     } else if (kind == 2) {
         vec4 a = project_position(vertex);
         vec4 b = project_position(body.xyz);
@@ -156,6 +159,7 @@ Renderer::Renderer(unsigned quality, const Camera& camera) : program_(create_pro
     forward_ = glGetUniformLocation(program_, "forward");
     lens_ = glGetUniformLocation(program_, "lens");
     size_ = glGetUniformLocation(program_, "sphere_scale");
+    min_sphere_pixels_ = glGetUniformLocation(program_, "min_sphere_pixels");
     kind_ = glGetUniformLocation(program_, "kind");
     color_ = glGetUniformLocation(program_, "reference_color");
     viewport_ = glGetUniformLocation(program_, "viewport");
@@ -247,6 +251,7 @@ void Renderer::draw(const std::vector<Frame>& frames, std::size_t index, const C
     glUniform3fv(forward_, 1, view.forward.data());
     glUniform3f(lens_, view.aspect, view.near_plane, view.far_plane);
     glUniform1f(size_, settings.particle_size / 8);
+    glUniform1f(min_sphere_pixels_, static_cast<float>(settings.min_sphere_pixels));
     glUniform1f(trail_width_, static_cast<float>(settings.trail_width));
     glUniform2f(viewport_, static_cast<float>(width), static_cast<float>(height));
 

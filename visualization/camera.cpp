@@ -9,7 +9,7 @@
 
 namespace viewer {
 
-Camera::Camera(std::vector<Frame>& frames, const LoadProgress& progress)
+Camera::Camera(std::vector<Frame>& frames, nbody::CameraFit fit, const LoadProgress& progress)
 {
     std::array<double, 3> low{}, high{};
     const auto& initial = frames.front().bodies.front();
@@ -18,10 +18,12 @@ Camera::Camera(std::vector<Frame>& frames, const LoadProgress& progress)
     }
     std::size_t bodies_seen = 0;
     std::size_t frame_index = 0;
-    for (const auto& frame : frames) {
+    const auto fit_frames = fit == nbody::CameraFit::initial ? 1 : frames.size();
+    for (; frame_index < fit_frames; ++frame_index) {
+        const auto& frame = frames[frame_index];
         for (const auto& body : frame.bodies) {
             if (progress && ++bodies_seen % 4096 == 0) {
-                progress(0.5 * frame_index / frames.size());
+                progress(0.5 * frame_index / fit_frames);
             }
             for (std::size_t axis = 0; axis < low.size(); ++axis) {
                 const double coordinate = body.position[axis];
@@ -29,7 +31,6 @@ Camera::Camera(std::vector<Frame>& frames, const LoadProgress& progress)
                 high[axis] = std::max(high[axis], coordinate + body.radius);
             }
         }
-        ++frame_index;
     }
     double radius_squared = 0;
     for (std::size_t axis = 0; axis < center_.size(); ++axis) {
@@ -113,7 +114,8 @@ void Camera::zoom(double factor)
     zoom_ = std::clamp(zoom_ * factor, 0.001, 1000000.0);
 }
 
-void Camera::focus(const Frame& frame, double x, double y, int width, int height, float sphere_scale)
+void Camera::focus(const Frame& frame, double x, double y, int width, int height, float sphere_scale,
+                   unsigned min_sphere_pixels)
 {
     if (width <= 0 || height <= 0) {
         return;
@@ -134,16 +136,19 @@ void Camera::focus(const Frame& frame, double x, double y, int width, int height
     for (const auto& body : frame.bodies) {
         std::array<double, 3> offset{};
         double along = 0;
+        double depth = 0;
         for (std::size_t i = 0; i < offset.size(); ++i) {
             offset[i] = static_cast<double>(body.position[i]) - camera.eye[i];
             along += offset[i] * ray[i];
+            depth += offset[i] * camera.forward[i];
         }
         double off_axis_squared = 0;
         for (std::size_t i = 0; i < offset.size(); ++i) {
             const double perpendicular = offset[i] - along * ray[i];
             off_axis_squared += perpendicular * perpendicular;
         }
-        const double radius = body.radius * sphere_scale;
+        const double radius = std::max<double>(body.radius * sphere_scale,
+            depth * min_sphere_pixels * tan_half_fov / height);
         const double chord_squared = radius * radius - off_axis_squared;
         if (chord_squared >= 0) {
             const auto half_chord = std::sqrt(chord_squared);
@@ -196,11 +201,15 @@ void Controls::bind(GLFWwindow* window)
         case GLFW_KEY_F: controls.camera.reset(); break;
         case GLFW_KEY_C: {
             double x, y;
-            int width, height;
+            int width, height, framebuffer_width, framebuffer_height;
             glfwGetCursorPos(window, &x, &y);
             glfwGetWindowSize(window, &width, &height);
-            controls.camera.focus(controls.playback.frame(), x, y, width, height,
-                                  controls.settings.particle_size / 8);
+            glfwGetFramebufferSize(window, &framebuffer_width, &framebuffer_height);
+            if (width > 0 && height > 0) {
+                controls.camera.focus(controls.playback.frame(), x * framebuffer_width / width,
+                    y * framebuffer_height / height, framebuffer_width, framebuffer_height,
+                    controls.settings.particle_size / 8, controls.settings.min_sphere_pixels);
+            }
             break;
         }
         case GLFW_KEY_ESCAPE: glfwSetWindowShouldClose(window, GLFW_TRUE); break;

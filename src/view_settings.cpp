@@ -18,8 +18,15 @@ void set_view_setting(ViewSettings& settings, std::string_view key, std::string_
         settings.trails = value == "true";
         return;
     }
+    if (key == "camera_fit") {
+        if (value != "initial" && value != "full") {
+            throw std::invalid_argument("camera_fit must be initial or full");
+        }
+        settings.camera_fit = value == "initial" ? CameraFit::initial : CameraFit::full;
+        return;
+    }
     if (key != "particle_size" && key != "trail_length" && key != "sphere_quality" &&
-        key != "trail_width") {
+        key != "trail_width" && key != "min_sphere_pixels") {
         throw std::invalid_argument("Unknown visualization setting " + std::string(key));
     }
     unsigned number{};
@@ -29,7 +36,7 @@ void set_view_setting(ViewSettings& settings, std::string_view key, std::string_
     if (key == "particle_size") maximum = 64;
     if (key == "sphere_quality") maximum = 32;
     if (key == "trail_width") maximum = 12;
-    const unsigned minimum = key == "sphere_quality" ? 4 : 1;
+    const unsigned minimum = key == "min_sphere_pixels" ? 0 : key == "sphere_quality" ? 4 : 1;
     if (parsed.ec != std::errc{} || parsed.ptr != end || number < minimum || number > maximum) {
         throw std::invalid_argument(std::string(key) + " must be an integer from " +
                                     std::to_string(minimum) + " to " + std::to_string(maximum));
@@ -40,6 +47,8 @@ void set_view_setting(ViewSettings& settings, std::string_view key, std::string_
         settings.sphere_quality = number;
     } else if (key == "trail_width") {
         settings.trail_width = number;
+    } else if (key == "min_sphere_pixels") {
+        settings.min_sphere_pixels = number;
     } else {
         settings.trail_length = number;
     }
@@ -62,6 +71,12 @@ void save_view_settings(const std::filesystem::path& directory, const std::optio
            << "trail_length=" << settings->trail_length << '\n'
            << "sphere_quality=" << settings->sphere_quality << '\n'
            << "trail_width=" << settings->trail_width << '\n';
+    if (settings->camera_fit != CameraFit::full) {
+        output << "camera_fit=initial\n";
+    }
+    if (settings->min_sphere_pixels != 0) {
+        output << "min_sphere_pixels=" << settings->min_sphere_pixels << '\n';
+    }
     output.close();
 }
 

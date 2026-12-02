@@ -1,4 +1,5 @@
 #include "physics.hpp"
+#include "presets.hpp"
 #include "simulation.hpp"
 
 #include <algorithm>
@@ -116,6 +117,30 @@ void test_orbit()
                  0, 1e-5, "Position after a full orbit");
 }
 
+void test_spatial_scale()
+{
+    const std::vector<Particle> initial{
+        {1, {0, 0, 0}, {}, {}, 0.002, 0, true},
+        {0.01, {softening, 0, 0}, {0, 4, 0}, {}, 0.003}
+    };
+    auto scaled = initial;
+    constexpr double scale = 10;
+    scale_initial_conditions(scaled, scale);
+    require_near(scaled[1].mass, 10, 0, "Scaled mass");
+    require_near(scaled[1].radius, 0.03, 1e-15, "Scaled radius");
+    require_near(scaled[1].velocity.y, 40, 0, "Scaled velocity");
+    Simulation baseline(initial);
+    Simulation expanded(scaled, {}, softening * scale);
+    for (int step = 0; step < 100; ++step) {
+        baseline.advance(0.00001);
+        expanded.advance(0.00001);
+        const auto& a = baseline.particles()[1];
+        const auto& b = expanded.particles()[1];
+        require_near(norm(a.position - b.position * (1 / scale)), 0, 1e-13, "Scaled position");
+        require_near(norm(a.velocity - b.velocity * (1 / scale)), 0, 1e-11, "Scaled orbit velocity");
+    }
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -133,6 +158,8 @@ int main(int argc, char* argv[])
             test_energy();
         } else if (test == "orbit") {
             test_orbit();
+        } else if (test == "spatial_scale") {
+            test_spatial_scale();
         } else {
             throw std::invalid_argument("Unknown test " + std::string(test));
         }

@@ -2,6 +2,7 @@
 #include "simulation.hpp"
 #include "trajectory.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cerrno>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <stdexcept>
 #include <sstream>
+#include <string>
 #include <system_error>
 #include <string_view>
 #include <utility>
@@ -18,10 +20,10 @@
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
-#include <io.h>
 #else
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #endif
 
@@ -210,28 +212,97 @@ void print_start(const nbody::Config& config, std::string_view name,
 bool is_terminal()
 {
 #ifdef _WIN32
-    return _isatty(_fileno(stdout)) != 0;
+    DWORD mode{};
+    return GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode) != 0;
 #else
     return isatty(fileno(stdout)) != 0;
 #endif
 }
 
-void print_progress(std::size_t done, std::size_t steps, Clock::duration elapsed, bool interactive)
+std::size_t terminal_width()
+{
+#ifdef _WIN32
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info)) {
+        return info.srWindow.Right - info.srWindow.Left + 1;
+    }
+#else
+    winsize size{};
+    if (ioctl(fileno(stdout), TIOCGWINSZ, &size) == 0 && size.ws_col != 0) {
+        return size.ws_col;
+    }
+#endif
+    return 80;
+}
+
+void print_progress(std::size_t done, std::size_t steps, Clock::duration elapsed,
+                    bool interactive, std::size_t& previous_width)
 {
     const double fraction = steps == 0 ? 1 : static_cast<double>(done) / steps;
-    const auto filled = static_cast<std::size_t>(fraction * 20);
     const double seconds = Seconds(elapsed).count();
-    std::ostringstream line;
-    line << '[' << std::string(filled, '=') << std::string(20 - filled, ' ') << "] "
-         << static_cast<int>(fraction * 100) << "% | Steps " << done << '/' << steps
-         << std::fixed << std::setprecision(1) << " | Elapsed " << seconds << " s | ETA ";
+    std::ostringstream eta;
     if (done == 0 && steps != 0) {
-        line << "--";
+        eta << "--";
     } else {
-        line << (fraction < 1 ? seconds * (1 - fraction) / fraction : 0) << " s";
+        eta << std::fixed << std::setprecision(1)
+            << (fraction < 1 ? seconds * (1 - fraction) / fraction : 0);
     }
-    std::cout << (interactive ? "\r" : "") << line.str() << "        "
-              << (done == steps ? "\n" : "") << std::flush;
+    const bool finished = done == steps;
+    // Reserve the last column to avoid triggering terminal autowrap.
+    const std::size_t available = interactive ? terminal_width() - 1 : 0;
+    const auto status = [&](bool compact) {
+        std::ostringstream line;
+        line << static_cast<int>(fraction * 100) << (compact ? "% " : "% | Steps ")
+             << done << '/' << steps << std::fixed << std::setprecision(1)
+             << (compact ? " " : " | Elapsed ") << seconds
+             << (compact ? "s ETA " : " s | ETA ") << eta.str();
+        if (done != 0 || finished) {
+            line << (compact ? "s" : " s");
+        }
+        return line.str();
+    };
+    auto details = status(false);
+    if (interactive && details.size() > available) {
+        details = status(true);
+    }
+    if (interactive && details.size() > available && !finished) {
+        return;
+    }
+    constexpr std::size_t max_bar_width = 20;
+    constexpr std::size_t bar_overhead = 3; // Brackets and separator.
+    const std::size_t bar_width = !interactive ? max_bar_width :
+        available > details.size() + bar_overhead
+            ? std::min(max_bar_width, available - details.size() - bar_overhead) : 0;
+    std::string line;
+    if (bar_width != 0) {
+        const auto filled = static_cast<std::size_t>(fraction * bar_width);
+        line = '[' + std::string(filled, '=') + std::string(bar_width - filled, ' ') + "] ";
+    }
+    line += details;
+    if (interactive) {
+        const auto erase_to = std::min(previous_width, available);
+        std::cout << '\r';
+        if (line.size() < erase_to) {
+            line.append(erase_to - line.size(), ' ');
+        }
+    }
+    previous_width = line.size();
+    if (finished) {
+        line += '\n';
+    }
+    std::cout << line << std::flush;
+}
+
+std::vector<nbody::Particle> initial_particles(const nbody::Config& config)
+{
+    auto particles = config.mode == nbody::Mode::custom ? config.manual_particles :
+        config.manual_particles.empty()
+        ? nbody::make_initial_conditions(config.mode, config.particles, config.seed,
+                                         config.radii, config.spawn)
+        : nbody::make_mixed_initial_conditions(config.mode, config.particles, config.seed,
+                                               config.radii, config.manual_particles, config.spawn);
+    nbody::scale_initial_conditions(particles, config.spatial_scale);
+    return particles;
 }
 
 RunStats run_simulation(const nbody::Config& config, const std::optional<nbody::ViewSettings>& view,
@@ -240,20 +311,24 @@ RunStats run_simulation(const nbody::Config& config, const std::optional<nbody::
     const auto run_start = Clock::now();
     auto start = Clock::now();
     if (initial.empty()) {
-        initial = config.mode == nbody::Mode::custom ? config.manual_particles :
-            nbody::make_initial_conditions(config.mode, config.particles, config.seed, config.radii);
+        initial = initial_particles(config);
     }
-    nbody::Simulation simulation(std::move(initial), config.collisions);
+    nbody::Simulation simulation(std::move(initial), config.collisions,
+                                 nbody::softening * config.spatial_scale);
     auto simulation_time = Clock::now() - start + preparation;
 
     start = Clock::now();
-    nbody::TrajectoryWriter writer(config.output_dir, !config.manual_particles.empty());
+    const bool random_preset = config.mode == nbody::Mode::random || config.mode == nbody::Mode::galaxy ||
+        config.mode == nbody::Mode::solar_system || config.mode == nbody::Mode::collision;
+    nbody::TrajectoryWriter writer(config.output_dir, !config.manual_particles.empty(),
+                                   random_preset ? config.random_color : std::nullopt);
     writer.write_frame(0, 0, simulation.particles());
     auto output_time = Clock::now() - start;
     const bool interactive = config.progress && is_terminal();
+    std::size_t progress_width = 0;
     auto next_update = Clock::now() + std::chrono::milliseconds(200);
     if (interactive && config.steps != 0) {
-        print_progress(0, config.steps, Clock::now() - run_start + preparation, true);
+        print_progress(0, config.steps, Clock::now() - run_start + preparation, true, progress_width);
     }
 
     for (std::size_t step = 0; step < config.steps; ++step) {
@@ -267,7 +342,7 @@ RunStats run_simulation(const nbody::Config& config, const std::optional<nbody::
         const auto now = Clock::now();
         output_time += now - start;
         if (interactive && now >= next_update && step + 1 < config.steps) {
-            print_progress(step + 1, config.steps, now - run_start + preparation, true);
+            print_progress(step + 1, config.steps, now - run_start + preparation, true, progress_width);
             next_update = now + std::chrono::milliseconds(200);
         }
     }
@@ -278,7 +353,7 @@ RunStats run_simulation(const nbody::Config& config, const std::optional<nbody::
     output_time += Clock::now() - start;
     const auto elapsed = Clock::now() - run_start + preparation;
     if (config.progress) {
-        print_progress(config.steps, config.steps, elapsed, interactive);
+        print_progress(config.steps, config.steps, elapsed, interactive, progress_width);
     }
 
     const auto contacts = simulation.collision_counts();
@@ -301,16 +376,16 @@ int main(int argc, char* argv[])
         if (argc == 3 && std::string_view(argv[1]) == "--config") {
             const auto batch_start = Clock::now();
             const auto simulations = nbody::load_batch(argv[2]);
-            std::vector<std::vector<nbody::Particle>> mixed_initial(simulations.size());
+            std::vector<std::vector<nbody::Particle>> prepared_particles(simulations.size());
             std::vector<Clock::duration> preparation(simulations.size());
             for (std::size_t i = 0; i < simulations.size(); ++i) {
                 const auto& simulation = simulations[i];
                 const auto& config = simulation.config;
-                if (config.mode != nbody::Mode::custom && !config.manual_particles.empty()) {
+                if (config.spatial_scale != 1 ||
+                    (config.mode != nbody::Mode::custom && !config.manual_particles.empty())) {
                     try {
                         const auto start = Clock::now();
-                        mixed_initial[i] = nbody::make_mixed_initial_conditions(
-                            config.mode, config.particles, config.seed, config.radii, config.manual_particles);
+                        prepared_particles[i] = initial_particles(config);
                         preparation[i] = Clock::now() - start;
                     } catch (const std::exception& error) {
                         throw std::runtime_error(simulation.name + ": " + error.what());
@@ -324,7 +399,7 @@ int main(int argc, char* argv[])
                 print_start(simulation.config, simulation.name, i + 1, simulations.size());
                 try {
                     const auto stats = run_simulation(simulation.config, simulation.view,
-                                                      std::move(mixed_initial[i]), preparation[i]);
+                                                      std::move(prepared_particles[i]), preparation[i]);
                     batch.particles += stats.particles;
                     batch.contacts.collisions += stats.contacts.collisions;
                     batch.contacts.merges += stats.contacts.merges;

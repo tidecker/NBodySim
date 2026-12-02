@@ -22,14 +22,16 @@ struct CameraView {
 class Camera {
 public:
     // Center and scale the trajectory once so camera movement uses consistent units.
-    explicit Camera(std::vector<Frame>& frames, const LoadProgress& progress = {});
+    explicit Camera(std::vector<Frame>& frames, nbody::CameraFit fit = nbody::CameraFit::full,
+                    const LoadProgress& progress = {});
     Position scene_position(const std::array<double, 3>& world) const;
     double scene_radius() const { return radius_; }
     CameraView view(double aspect) const;
     void orbit(double dx, double dy);
     void pan(double dx, double dy, int width, int height);
     void zoom(double factor);
-    void focus(const Frame& frame, double x, double y, int width, int height, float sphere_scale);
+    void focus(const Frame& frame, double x, double y, int width, int height, float sphere_scale,
+               unsigned min_sphere_pixels = 0);
     void reset();
 
 private:

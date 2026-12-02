@@ -23,6 +23,9 @@ struct Config {
     std::uint32_t seed = 42;
     CollisionSettings collisions;
     RadiusSettings radii;
+    SpawnSettings spawn;
+    double spatial_scale = 1;
+    std::optional<std::array<unsigned, 3>> random_color;
     std::filesystem::path output_dir = "output";
     std::vector<Particle> manual_particles;
 };
@@ -42,6 +45,7 @@ inline constexpr char usage[] =
     "                 [--steps N] [--seed N] [--output-dir PATH] [--progress true|false] [--help]\n"
     "                 [--collisions true|false] [--collision-type elastic|inelastic|merge]\n"
     "                 [--restitution E] [--min-radius R] [--max-radius R] [--central-radius R]\n"
+    "                 [--spawn-radius R] [--spawn-center X,Y,Z] [--spatial-scale S]\n"
     "       nbody_sim --config simulations.txt\n"
     "Modes: two-body, random, solar-system, galaxy, collision, three-body\n"
     "Use [particle] sections in a batch configuration to add manual particles.\n";
