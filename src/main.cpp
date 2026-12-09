@@ -96,7 +96,8 @@ OutputLock::OutputLock(const fs::path& path)
     }
     handle_ = handle;
 #else
-    const int descriptor = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW);
+    // NFS requires a writable descriptor for an exclusive flock.
+    const int descriptor = open(path.c_str(), O_WRONLY | O_NONBLOCK | O_NOFOLLOW);
     if (descriptor == -1) {
         throw fs::filesystem_error("Cannot open previous output for lock check", path,
                                    {errno, std::generic_category()});
