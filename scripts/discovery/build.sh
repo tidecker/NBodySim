@@ -19,7 +19,7 @@ if [[ "$action" != test ]]; then
         options+=("-DMPIEXEC_MAX_NUMPROCS=$slots")
     fi
     cmake -S "$repo" -B "$build" "${options[@]}"
-    cmake --build "$build" --config Release --parallel "${NBODY_BUILD_JOBS:-${SLURM_CPUS_ON_NODE:-2}}"
+    cmake --build "$build" --config Release --parallel "${NBODY_BUILD_JOBS:-${SLURM_NTASKS:-2}}"
     compiler=$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "$build/CMakeCache.txt")
     launcher=$(sed -n 's/^MPIEXEC_EXECUTABLE:[^=]*=//p' "$build/CMakeCache.txt")
     {
@@ -36,5 +36,16 @@ if [[ "$action" != test ]]; then
 fi
 
 if [[ "$action" != build ]]; then
-    (cd -- "$build" && ctest -C Release --parallel 1 --output-on-failure)
+    (
+        cd -- "$build"
+        tests=$(ctest -C Release -N)
+        for required in execution_workflow openmp_equivalence mpi_workflow_2; do
+            if ! grep -Eq "Test +#[0-9]+: ${required}$" <<< "$tests"; then
+                echo "Required Discovery test is missing: $required" >&2
+                echo 'Reconfigure with matching C++/MPI modules, an MPI launcher, and at least two test slots.' >&2
+                exit 2
+            fi
+        done
+        ctest -C Release --parallel 1 --output-on-failure
+    )
 fi

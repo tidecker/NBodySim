@@ -52,5 +52,9 @@ cd -- "$repo"
 job_id=$(sbatch "$@" --parsable --export=ALL --job-name="nbody-$backend" --chdir="$repo" \
     --nodes="$nodes" --ntasks="$ranks" --ntasks-per-node="$per_node" --cpus-per-task="$threads" \
     --threads-per-core=1 --output="$job_dir/slurm-%j.out" --error="$job_dir/slurm-%j.err" \
-    --open-mode=append "$repo/scripts/discovery/run.slurm" "$backend" "$nodes" "$ranks" "$threads" "$job_dir")
+    --open-mode=append "$repo/scripts/discovery/run.slurm" "$backend" "$nodes" "$ranks" "$threads" "$job_dir") || {
+    status=$?
+    printf 'sbatch exited with status %s. Results directory: %s\n' "$status" "$job_dir" >&2
+    exit "$status"
+}
 printf 'Job %s\nResults %s\n' "$job_id" "$job_dir"

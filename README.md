@@ -818,6 +818,11 @@ module purge
 module load "$COMPILER_MODULE" "$MPI_MODULE" "$CMAKE_MODULE"
 module list
 command -v cmake c++ mpicxx
+cmake --version
+c++ --version
+mpicxx -show
+mpiexec --version
+srun --version
 srun --mpi=list
 printf 'Module launcher setting: %s\n' "${SLURM_MPI_TYPE:-unset}"
 export NBODY_MPI_PLUGIN='verified-plugin'
@@ -849,35 +854,65 @@ viewer disabled, then runs CTest in `build/discovery`. Use `build` or `test`
 in place of `all` to run just that phase. An optional second argument sets
 the build directory. Set `NBODY_BUILD_DIR` when submitting jobs from an
 alternate build. Keep the build and results directories on a filesystem
-shared by every allocated node. CTest uses the configured MPI launcher and caps registered
-layouts using the build allocation's task count. Choose a one-node allocation
-with eight available cores for the full suite. A different toolchain should
-use a fresh build directory to avoid cached compiler settings.
+shared by every allocated node. CTest uses CMake's MPI launcher, usually
+`mpiexec`, and caps its registered rank counts using the build allocation's
+task count. The eight-core job should register `mpi_workflow_1`,
+`mpi_workflow_2`, `mpi_workflow_4`, and `mpi_workflow_8`. These compare
+MPI and Hybrid trajectories against Serial and OpenMP. The build helper
+fails the test phase if Serial/OpenMP workflow coverage or the two-rank
+MPI workflow is missing. Use a fresh build directory when changing toolchains.
+If the MPI wrapper uses a different compiler from the default `c++`, set
+`CXX` to the matching underlying compiler before configuring.
+With the same modules loaded, run `ldd build/discovery/nbody_sim` and check
+for the MPI and OpenMP runtimes, missing libraries, and any OpenGL linkage.
 
 ### 4. Submit a run
 
 `submit.sh` takes backend, nodes, total ranks, threads per rank, and config.
-Pass site options after the config. Run this smoke benchmark first, then
-inspect its log for the actual rank count and binding masks before submitting
-multi-node runs. MPI and hybrid jobs require the verified `NBODY_MPI_PLUGIN`
-and check that the launch creates one communicator with the requested rank
+Pass site options after the config. Start with the small trajectory smoke
+case to exercise Slurm's `srun` launch path for every backend. MPI and hybrid
+jobs require the verified `NBODY_MPI_PLUGIN` and check that the launch
+creates one communicator with the requested rank
 count before writing trajectories.
 The wrapper requests one hardware thread per core. The job binds ranks to
 cores and sets the OpenMP team size from the allocation. [Slurm CPU management](https://slurm.schedmd.com/cpu_management.html)
 
 ```bash
-NBODY_BENCHMARK=1 NBODY_CASE=random_1000 \
-  bash scripts/discovery/submit.sh mpi 1 2 1 benchmarks/discovery.ini "${site[@]}"
+unset NBODY_CASE NBODY_SCALING NBODY_BASE_WORKERS
+export NBODY_BENCHMARK=0 NBODY_TRAJECTORY=1 NBODY_REPETITIONS=1
+cfg=scripts/discovery/smoke.ini
+bash scripts/discovery/submit.sh serial 1 1 1 "$cfg" "${site[@]}" --wait
+bash scripts/discovery/submit.sh openmp 1 1 2 "$cfg" "${site[@]}" --wait
+bash scripts/discovery/submit.sh mpi    1 2 1 "$cfg" "${site[@]}" --wait
+bash scripts/discovery/submit.sh hybrid 1 2 2 "$cfg" "${site[@]}" --wait
 
-bash scripts/discovery/submit.sh serial 1 1 1 simulations.txt "${site[@]}"
-bash scripts/discovery/submit.sh openmp 1 1 8 simulations.txt "${site[@]}"
-bash scripts/discovery/submit.sh mpi 2 8 1 simulations.txt "${site[@]}"
-bash scripts/discovery/submit.sh hybrid 2 4 2 simulations.txt "${site[@]}"
+# After the one-node checks pass, validate cross-node MPI and Hybrid.
+bash scripts/discovery/submit.sh mpi    2 2 1 "$cfg" "${site[@]}" --wait
+bash scripts/discovery/submit.sh hybrid 2 2 2 "$cfg" "${site[@]}" --wait
+unset NBODY_BENCHMARK NBODY_TRAJECTORY NBODY_REPETITIONS
 ```
 
-The four simulation examples write trajectories. They are independent
-choices. Check the time limit and output space before running your full
-batch. Use `NBODY_TRAJECTORY=0` to run without trajectories.
+For each job, check that `sacct` reports `COMPLETED` and `0:0`, and that
+`rep-0001/exit-status.txt` contains `0`. Check `stdout.log` for
+`Completed: 1/1` and `environment.txt` for the requested backend and thread
+count. CTest checks actual OpenMP and Hybrid thread counts. For MPI and Hybrid, check
+`mpi-probe.out` for one two-rank communicator and inspect `stderr.log` for
+CPU binding. For the two-node jobs, confirm two distinct hostnames in
+`hardware.txt`. From an allocated compute shell, compare each Parallel
+trajectory against the Serial trajectory using the built-in test comparator.
+Substitute the trajectory paths from each job's printed results directory.
+
+```bash
+build/discovery/tests/nbody_trajectory_tests \
+  "$SERIAL_ATTEMPT/rep-0001/output/discovery_smoke/trajectory.bin" \
+  "$PARALLEL_ATTEMPT/rep-0001/output/discovery_smoke/trajectory.bin" 1 2e-11
+```
+
+For help verifying Discovery, capture the loaded module list, compiler and
+MPI wrapper output, Slurm version and plugin list from step 2, the
+build job log, and `ldd` output. For a failed smoke job, include its Slurm stdout/stderr,
+`environment.txt`, MPI probe logs when present, and the failing repetition
+logs. Redact account and user identifiers as needed.
 
 ### 5. Run the benchmark sweeps
 
