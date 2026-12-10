@@ -18,7 +18,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-SIZES = (100, 1000, 10000)
+DEFAULT_SIZES = (100, 500, 1000)
 SCALE = (1, 2, 4, 8, 16)
 REPETITIONS = 5
 NAME = re.compile(r"[A-Za-z0-9_-]+")
@@ -83,8 +83,8 @@ def read_cases(path):
     return "".join(lines[:starts[0]]), cases
 
 
-def generate_configs(directory, preamble, cases):
-    for size in SIZES:
+def generate_configs(directory, preamble, cases, sizes):
+    for size in sizes:
         entries = (case.render(particles=size) if case.mode == "random" else "".join(case.lines)
                    for case in cases)
         (directory / f"benchmark_{size}.txt").write_bytes((preamble + "".join(entries)).encode("utf-8"))
@@ -119,6 +119,8 @@ def make_plan(args, cases, directory):
             raise ValueError("No default preliminary cases in this file. Select cases with --case.")
     else:
         selected = {case.name: args.sizes for case in cases}
+    if args.scaling_case in selected:
+        selected[args.scaling_case] = sorted({*selected[args.scaling_case], args.scaling_size})
 
     def add(case, generated, layout, experiment, output="none"):
         backend, nodes, ranks_per_node, threads = layout
@@ -195,7 +197,8 @@ def make_plan(args, cases, directory):
             for nodes in SCALE:
                 layout = (backend, nodes, ranks_per_node, threads)
                 add(case, size, layout, "strong")
-                if case.mode == "random" and not case.manual and case.settings.get("collisions", "false") == "false":
+                if (case.mode == "random" and size > 1 and not case.manual and
+                        case.settings.get("collisions", "false") == "false"):
                     add(case, weak_particles(size, nodes * base_workers, base_workers), layout, "weak")
                 if 16 % (nodes * threads) == 0:
                     add(case, size, (backend, nodes, 16 // (nodes * threads), threads), "placement")
@@ -305,6 +308,8 @@ def plan(args):
         raise ValueError("Use at least two I/O frames and two threads per Hybrid rank")
     preamble, cases = read_cases(args.source)
     args.sizes = sorted(set(args.sizes))
+    if args.scaling_size is None:
+        args.scaling_size = args.sizes[-1]
     if args.directory:
         directory = args.directory.resolve()
         directory.mkdir(parents=True)
@@ -313,7 +318,7 @@ def plan(args):
         root.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix=f"{args.phase}-", dir=root))
     (directory / "cases").mkdir()
-    generate_configs(directory, preamble, cases)
+    generate_configs(directory, preamble, cases, sorted({*args.sizes, args.scaling_size}))
     jobs = make_plan(args, cases, directory)
     write_manifest(directory, {
         "phase": args.phase, "build_dir": str(args.build_dir.resolve()), "account": args.account,
@@ -343,10 +348,11 @@ def main():
     generate.add_argument("--gpu-time", default="00:30:00")
     generate.add_argument("--mem-gib", type=positive, default=4, help="memory per node")
     generate.add_argument("--mpi-plugin", default="pmix_v5")
-    generate.add_argument("--sizes", type=int, nargs="+", choices=SIZES, default=SIZES)
+    generate.add_argument("--sizes", type=positive, nargs="+", default=DEFAULT_SIZES,
+                          help="generated particle counts (default: 100 500 1000)")
     generate.add_argument("--case", action="append", help="simulation name, repeatable")
     generate.add_argument("--scaling-case", default="bang_medium")
-    generate.add_argument("--scaling-size", type=int, choices=SIZES, default=1000)
+    generate.add_argument("--scaling-size", type=positive, help="generated count for scaling (default: largest --sizes value)")
     generate.add_argument("--mpi-ranks-per-node", type=positive, default=4)
     generate.add_argument("--hybrid-ranks-per-node", type=positive, default=2)
     generate.add_argument("--hybrid-threads", type=positive, default=2)

@@ -1057,7 +1057,7 @@ preliminary results and submit it separately.
 ```bash
 FULL="/scratch1/$USER/nbody-bench/full-01"
 bash scripts/discovery/benchmark_full.sl --directory "$FULL" --cpu-time 02:00:00 \
-  --exclude '*.10000.serial.*' --max-nodes 8
+  --exclude '*.1000.serial.*' --max-nodes 8
 # Review manifest.json, then submit the configurations you approved.
 python3 scripts/discovery/benchmark_suite.py submit "$FULL" --limit 20
 ```
@@ -1066,7 +1066,7 @@ The exclusions above are examples. Omit them for the full matrix. Excluding
 a Serial baseline leaves speedup and efficiency blank for its workload. The
 manifest records exclusions, layouts, and job IDs. Run the reporter with
 `--offline` before submission for a CSV view of the plan.
-Use `--case NAME` (repeatable), `--sizes 100 1000 10000`, or
+Use `--case NAME` (repeatable), `--sizes 100 500 1000`, or
 `--exclude 'JOB-ID-GLOB'` to select work. Use `--cpu-time`, `--gpu-time`,
 `--mem-gib` (per node), and `--max-cores-per-node` to bound job resources.
 `--mpi-ranks-per-node`, `--hybrid-ranks-per-node`, and `--hybrid-threads`
@@ -1075,8 +1075,10 @@ with a verified Slurm node feature to keep CPU model consistent across
 layouts. Check partition limits and account usage before submitting larger
 batches. [CARC Running Jobs](https://www.carc.usc.edu/user-guides/hpc-systems/using-our-hpc-systems/running-jobs)
 
-Each campaign generates `benchmark_100.txt`, `benchmark_1000.txt`, and
-`benchmark_10000.txt` from `simulations.txt`. Only the generated count in
+By default, each campaign generates `benchmark_100.txt`, `benchmark_500.txt`,
+and `benchmark_1000.txt` from `simulations.txt`. Pass any positive integer
+counts with `--sizes`, for example `--sizes 75 350 1250`. The campaign
+generates a file for each distinct requested size. Only the generated count in
 random-mode cases changes in those files. Manual particles remain intact
 and still count toward the total. Each unchanged non-random simulation is
 measured once per baseline backend. The job-specific inputs under `cases/`
@@ -1092,7 +1094,10 @@ series extends to eight nodes. Weak scaling keeps logical pairs per core
 approximately constant by choosing the nearest count satisfying
 `N(N−1) ∝ cores`. It uses a collision-free random case without manual
 particles so the pair count stays constant over time. Use `--scaling-case`
-and `--scaling-size` to select the representative workload from the plan.
+and `--scaling-size` to select the representative workload. The scaling size
+defaults to the largest value in `--sizes`. An explicit positive count outside
+that list adds a config and baseline runs for the scaling case when selected.
+A one-particle case has no gravitational pairs, so it omits weak scaling.
 The I/O trials compare no output, CSV, and binary for Serial and CUDA.
 `--io-max-frames` caps the number of frames per trajectory, including the
 initial and final frames. The default is 101. Campaigns, jobs, and
@@ -1131,7 +1136,8 @@ Transfer the campaign directory with `rsync` or `scp` from
 `hpc-transfer1.usc.edu`. Generate the reports on Discovery before omitting
 large trajectory files from the transfer. Install Matplotlib in the Python
 environment used for plotting, then run the plotter. Use `--case` and
-`--size` to select a workload.
+`--size` to select a workload. Without `--size`, fixed-workload charts prefer
+a completed scaling or I/O size, otherwise the largest completed baseline size.
 
 ```bash
 # From the local checkout, set the remote campaign path to match your run.

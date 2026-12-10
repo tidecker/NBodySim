@@ -12,6 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "discovery"))
 import benchmark_report as report
 import benchmark_suite as suite
+from benchmark_plots import default_size
 
 
 SOURCE = """# Source fixture
@@ -68,7 +69,7 @@ class BenchmarkSuiteTests(unittest.TestCase):
         self.source.write_bytes(SOURCE.encode("utf-8"))
         self.preamble, self.cases = suite.read_cases(self.source)
         (self.directory / "cases").mkdir()
-        self.args = argparse.Namespace(phase="full", case=None, sizes=suite.SIZES,
+        self.args = argparse.Namespace(phase="full", case=None, sizes=suite.DEFAULT_SIZES,
                                        scaling_case="bang_medium", scaling_size=1000,
                                        mpi_ranks_per_node=4, hybrid_ranks_per_node=2, hybrid_threads=2,
                                        max_nodes=None, max_cores_per_node=16, exclude=[],
@@ -81,9 +82,11 @@ class BenchmarkSuiteTests(unittest.TestCase):
                     (name, backend, generated, nodes, output))
 
     def test_generation_preserves_physics_and_custom_blocks(self):
-        suite.generate_configs(self.directory, self.preamble, self.cases)
+        suite.generate_configs(self.directory, self.preamble, self.cases, suite.DEFAULT_SIZES)
         self.assertEqual(self.source.read_bytes(), SOURCE.encode())
-        for size in suite.SIZES:
+        self.assertEqual({path.name for path in self.directory.glob("benchmark_*.txt")},
+                         {"benchmark_100.txt", "benchmark_500.txt", "benchmark_1000.txt"})
+        for size in suite.DEFAULT_SIZES:
             _, generated = suite.read_cases(self.directory / f"benchmark_{size}.txt")
             self.assertEqual([case.name for case in generated], [case.name for case in self.cases])
             for original, resized in zip(self.cases, generated):
@@ -95,6 +98,31 @@ class BenchmarkSuiteTests(unittest.TestCase):
                 if original.manual:
                     self.assertEqual("".join(resized.lines).split("[particle]")[1].strip(),
                                      "".join(original.lines).split("[particle]")[1].strip())
+
+    def test_custom_count_cli_and_single_particle_scaling(self):
+        directory = self.directory / "custom-campaign"
+        command = [sys.executable, suite.__file__, "plan", "--phase", "full", "--source", str(self.source),
+                   "--directory", str(directory), "--case", "bang_medium"]
+        subprocess.run([*command, "--sizes", "701", "37", "701", "--scaling-size", "1"],
+                       check=True, capture_output=True)
+        jobs = suite.load_manifest(directory)["jobs"]
+        self.assertEqual({job["generated_particles"] for job in jobs}, {1, 37, 701})
+        self.assertTrue(any(job["generated_particles"] == 1 and "strong" in job["experiments"] for job in jobs))
+        self.assertFalse(any("weak" in job["experiments"] for job in jobs))
+        self.assertEqual({path.name for path in directory.glob("benchmark_*.txt")},
+                         {"benchmark_1.txt", "benchmark_37.txt", "benchmark_701.txt"})
+        for flag, value in (("--sizes", "0"), ("--scaling-size", "-1")):
+            result = subprocess.run([*command, flag, value], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("must be positive", result.stderr)
+
+    def test_plot_default_uses_completed_experiments(self):
+        rows = [{"generated_particles": "701", "experiments": "backends"},
+                {"generated_particles": "37", "experiments": "backends|strong|io"},
+                {"generated_particles": "901", "experiments": "weak"}]
+        self.assertEqual(default_size(rows), "37")
+        self.assertEqual(default_size(rows[:1]), "701")
+        self.assertEqual(default_size([{"generated_particles": "", "experiments": "backends"}]), "")
 
     def test_targeted_layouts_weak_work_and_bounded_io(self):
         jobs = suite.make_plan(self.args, self.cases, self.directory)

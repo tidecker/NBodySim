@@ -253,8 +253,9 @@ def compare(rows):
             reference = weak_base.get(weak_key(row))
             if reference and (row is reference or row.get("cpu_models")) and elapsed > 0:
                 ref_pairs = reference["median_pair_evaluations"] / reference["cores"]
-                row["weak_efficiency"] = (reference["median_execution_s"] / elapsed *
-                                          row["weak_pairs_per_core"] / ref_pairs)
+                if ref_pairs > 0:
+                    row["weak_efficiency"] = (reference["median_execution_s"] / elapsed *
+                                              row["weak_pairs_per_core"] / ref_pairs)
         if row["phase"] == "test":
             writing = row["median_file_writing_s"]
             initialization = min(row["median_initialization_s"], max(0, elapsed - writing))

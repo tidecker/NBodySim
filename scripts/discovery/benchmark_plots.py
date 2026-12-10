@@ -5,6 +5,14 @@ import csv
 from pathlib import Path
 
 
+def default_size(rows):
+    for experiments in ({"strong", "placement", "io"}, {"backends"}):
+        sizes = [row["generated_particles"] for row in rows if experiments.intersection(row["experiments"].split("|"))]
+        if sizes:
+            return max(sizes, key=lambda n: int(n or 0))
+    return max((row["generated_particles"] for row in rows), key=lambda n: int(n or 0))
+
+
 def plot(directory, case, size, destination):
     import matplotlib
     matplotlib.use("Agg")
@@ -18,9 +26,7 @@ def plot(directory, case, size, destination):
     cases = [row for row in completed if row["case"] == case]
     if not cases:
         raise ValueError(f"No completed results for {case}")
-    sizes = {row["generated_particles"] for row in cases if "backends" in row["experiments"].split("|")}
-    size = str(size) if size is not None else ("1000" if "1000" in sizes else
-                                               min(sizes or {cases[0]["generated_particles"]}, key=lambda n: int(n or 0)))
+    size = str(size) if size is not None else default_size(cases)
     destination = destination or directory / "graphs" / f"{case}-{size or 'original'}"
     destination.mkdir(parents=True, exist_ok=True)
     fixed = [row for row in cases if row["generated_particles"] == size]
