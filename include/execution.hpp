@@ -6,7 +6,7 @@ namespace nbody {
 
 class MpiContext;
 
-enum class Backend { serial, openmp, mpi, hybrid };
+enum class Backend { serial, openmp, mpi, hybrid, cuda };
 
 inline bool uses_mpi(Backend backend)
 {
@@ -31,10 +31,12 @@ inline std::string_view backend_name(Backend backend)
     case Backend::openmp: return "openmp";
     case Backend::mpi: return "mpi";
     case Backend::hybrid: return "hybrid";
+    case Backend::cuda: return "cuda";
     }
     return "unknown";
 }
 
 bool openmp_available();
+void require_cuda_device();
 
 } // namespace nbody

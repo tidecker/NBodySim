@@ -472,6 +472,9 @@ int main(int argc, char* argv[])
             return 0;
         }
         command.execution.mpi = mpi.active() ? &mpi : nullptr;
+        if (command.execution.backend == nbody::Backend::cuda) {
+            nbody::require_cuda_device();
+        }
         if (mpi.is_root() && command.benchmark_csv) {
             nbody::check_benchmark_path(*command.benchmark_csv);
         }

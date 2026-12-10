@@ -107,6 +107,9 @@ if (( ! trajectory )); then args+=(--no-trajectory); fi
         "$OMP_NUM_THREADS" "$OMP_THREAD_LIMIT" "$OMP_DYNAMIC" "$OMP_PLACES" "$OMP_PROC_BIND" "${UCX_TLS:-}"
     printf 'command:'; printf ' %q' "${step[@]}" "$sim" "${args[@]}"; printf '\n'
     printf 'benchmark_csv_per_repetition=%s\n' "$benchmark"
+    if [[ "$backend" == cuda ]]; then
+        printf 'gpu_type=%s\n' "${NBODY_GPU_TYPE:-any}"
+    fi
     sha256sum "$sim" "$attempt/effective.ini"
     srun --version
     scontrol show job -o "$SLURM_JOB_ID" || true
@@ -125,6 +128,10 @@ fi
 srun --exact --mpi=none "--nodes=$nodes" "--ntasks=$nodes" --cpus-per-task=1 --label \
     --distribution=cyclic:block --threads-per-core=1 --cpu-bind=cores \
     bash -c 'hostname; lscpu; grep "^MemTotal:" /proc/meminfo' > "$attempt/hardware.txt" 2>&1
+if [[ "$backend" == cuda ]]; then
+    "${step[@]}" bash -c 'printf "CUDA_VISIBLE_DEVICES=%s\n" "${CUDA_VISIBLE_DEVICES:-unset}"; nvidia-smi -L || true' \
+        >> "$attempt/hardware.txt" 2>&1
+fi
 if [[ "$plugin" != none ]]; then
     # Check the actual communicator before a misconfigured launch could write trajectories.
     "${step[@]}" "$sim" --backend mpi --steps 0 --benchmark --no-trajectory \

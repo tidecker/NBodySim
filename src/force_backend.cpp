@@ -1,6 +1,10 @@
 #include "physics.hpp"
 #include "mpi_context.hpp"
 
+#ifdef NBODY_HAS_CUDA
+#include "cuda_force.hpp"
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -85,8 +89,23 @@ bool openmp_available()
 #endif
 }
 
+#ifndef NBODY_HAS_CUDA
+class CudaForceCalculator {};
+
+void require_cuda_device()
+{
+    throw std::invalid_argument("CUDA backend unavailable. Build with NBODY_ENABLE_CUDA=ON");
+}
+#endif
+
 ForceCalculator::ForceCalculator(ExecutionSettings execution, bool measure) : measure_(measure)
 {
+    if (execution.backend == Backend::cuda) {
+        require_cuda_device();
+#ifdef NBODY_HAS_CUDA
+        cuda_ = std::make_unique<CudaForceCalculator>();
+#endif
+    }
     if (uses_mpi(execution.backend)) {
         if (!execution.mpi || !execution.mpi->active()) {
             throw std::invalid_argument("MPI force calculation requires an active MPI session");
@@ -101,6 +120,8 @@ ForceCalculator::ForceCalculator(ExecutionSettings execution, bool measure) : me
 #endif
     }
 }
+
+ForceCalculator::~ForceCalculator() = default;
 
 void ForceCalculator::prepare_scratch(int threads, std::size_t particles)
 {
@@ -184,7 +205,14 @@ int ForceCalculator::compute(std::vector<Particle>& particles, double softening_
         return used;
     }
 #endif
-    compute_accelerations(particles, softening_length);
+#ifdef NBODY_HAS_CUDA
+    if (cuda_) {
+        cuda_->compute(particles, softening_length);
+    } else
+#endif
+    {
+        compute_accelerations(particles, softening_length);
+    }
     if (mpi_ || measure_) {
         distributed_pairs_ = gravitational_pairs(particles.size());
     }

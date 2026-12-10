@@ -333,8 +333,10 @@ CommandLine parse_command_line(int argc, char* argv[])
                 command.execution.backend = Backend::mpi;
             } else if (value == "hybrid") {
                 command.execution.backend = Backend::hybrid;
+            } else if (value == "cuda") {
+                command.execution.backend = Backend::cuda;
             } else {
-                throw std::invalid_argument("--backend must be serial, openmp, mpi, or hybrid");
+                throw std::invalid_argument("--backend must be serial, openmp, mpi, hybrid, or cuda");
             }
         } else if (option == "--threads") {
             const auto threads = parse_unsigned<unsigned>(value, option);

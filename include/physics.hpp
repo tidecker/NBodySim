@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace nbody {
@@ -24,9 +25,12 @@ struct ThreadForceMetrics {
     std::chrono::steady_clock::duration reduction{};
 };
 
+class CudaForceCalculator;
+
 class ForceCalculator {
 public:
     explicit ForceCalculator(ExecutionSettings execution, bool measure = false);
+    ~ForceCalculator();
     int compute(std::vector<Particle>& particles, double softening_length);
     int thread_limit() const { return thread_limit_; }
     std::uint64_t distributed_pairs() const { return distributed_pairs_; }
@@ -41,6 +45,7 @@ private:
     bool measure_;
     std::vector<std::vector<Vec3>> scratch_;
     MpiContext* mpi_ = nullptr;
+    std::unique_ptr<CudaForceCalculator> cuda_;
     std::vector<double> partial_acceleration_;
     std::uint64_t distributed_pairs_ = 0;
     ThreadForceMetrics thread_metrics_;

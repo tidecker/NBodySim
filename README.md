@@ -1,7 +1,7 @@
 # NBodySim
 
 NBodySim is a C++ N-body gravitational simulation project for USC CSCI 596.
-The simulator runs serially by default and supports optional OpenMP, MPI, and hybrid MPI + OpenMP backends.
+The simulator runs serially by default and supports optional OpenMP, MPI, Hybrid (MPI + OpenMP), and CUDA backends.
 It writes trajectories for playback in the standalone 3D OpenGL viewer.
 
 ## Simulation Demonstrations
@@ -112,6 +112,47 @@ The four-rank hybrid command requests eight threads **per rank**. Allocate
 `OMP_PLACES=cores OMP_PROC_BIND=close` to bind the OpenMP workers within its
 allocation. Adapt the placement flags to the launcher provided on your system.
 
+### CUDA build and tests
+
+CUDA is an optional, single-GPU force backend. In blocks of 128 threads, each thread computes the
+acceleration of one particle by summing its direct, softened gravitational
+interactions in double precision. This is still O(N²). A movable pair is
+evaluated in both directions so each thread can write its own result. Fixed
+particles exert gravity and keep zero acceleration. The CPU advances the
+particles, resolves collisions and merges, and writes trajectories.
+
+Each force call uploads positions, masses, and fixed flags and downloads
+accelerations. Host and GPU buffers are reused across steps and retain
+their capacity after a merge. CUDA runs in one process with one host thread.
+Use `--threads` only with OpenMP or Hybrid.
+
+Install the NVIDIA CUDA Toolkit and a compatible driver and host compiler.
+CUDA builds require CMake 3.18 or newer. On WSL, install the Linux toolkit
+and use the GPU driver provided by Windows. On native Windows, use the
+Visual Studio toolset supported by your toolkit. For example, CUDA 12.6
+supports Visual Studio 2022, so configure with `-G "Visual Studio 17 2022" -A x64`
+and add `--config Release` to the build and `-C Release` to CTest. The Windows
+executable is in `build/cuda/Release`.
+[NVIDIA WSL guide](https://docs.nvidia.com/cuda/wsl-user-guide/index.html) ·
+[NVIDIA CUDA 12.6 Windows guide](https://docs.nvidia.com/cuda/archive/12.6.3/cuda-installation-guide-microsoft-windows/index.html)
+
+```bash
+# Example for an NVIDIA GPU with compute capability 8.6. Set this for your GPU.
+cmake -S . -B build/cuda -DCMAKE_BUILD_TYPE=Release \
+  -DNBODY_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86 -DNBODY_BUILD_VIEWER=OFF
+cmake --build build/cuda --parallel
+ctest --test-dir build/cuda --output-on-failure
+./build/cuda/nbody_sim --backend cuda --config scripts/discovery/smoke.ini --metrics
+```
+
+Use a fresh build directory when changing compilers. Set `CUDACXX` before
+configuration if `nvcc` is outside `PATH`. Enable OpenMP or MPI independently
+with their existing CMake options. CTest's `cuda_workflow` compares Serial
+and CUDA trajectories with and without collisions, including merges and
+the case of one surviving particle. It requires a visible GPU. Use
+`ctest --test-dir build/cuda -L cuda --output-on-failure` to rerun it or
+`-LE cuda` to run the CPU suite on a node without a GPU.
+
 ## Execution and benchmarking
 
 Execution options work with either a batch file or a single-run CLI command.
@@ -120,7 +161,7 @@ Existing batch files work as written.
 
 | Option | Meaning |
 | --- | --- |
-| `--backend serial\|openmp\|mpi\|hybrid` | Choose the force backend. The default is `serial`. |
+| `--backend serial\|openmp\|mpi\|hybrid\|cuda` | Choose the force backend. The default is `serial`. |
 | `--threads N` | Request a positive thread count per process for OpenMP or hybrid execution. Omit it to use the OpenMP runtime default, which can be set with `OMP_NUM_THREADS`. |
 | `--metrics` | Print detailed per-run phase timings, counters, and process memory. |
 | `--benchmark` | Enable detailed metrics and suppress terminal progress redraws. |
@@ -167,6 +208,29 @@ machines or builds.
   OpenMP runtime may limit team size. **Peak process memory** is the process
   high-water working set on Windows or resident set on Linux. Batch runs share
   a process, so a later run may report a peak reached during an earlier run.
+
+For CUDA, gravity time includes staging data, transfers, and the completed
+kernel. The CSV uses the same schema, including `gravity_s`, `simulation_s`,
+`file_writing_s`, and `execution_s`. Pair counters and interactions per second
+use the same logical unordered pair count for all backends. Actual threads
+and total workers describe host execution. Peak process memory excludes GPU
+memory.
+
+For a Serial-to-CUDA speedup comparison, run the same Release binary and
+configuration on the same machine, with matching output settings.
+
+```bash
+for backend in serial cuda; do
+  ./build/cuda/nbody_sim --backend "$backend" --config benchmarks/discovery.ini \
+    --no-trajectory --benchmark-csv build/cuda-comparison-v3.csv
+done
+```
+
+Repeat the runs and divide median Serial `execution_s` by median CUDA
+`execution_s` for end-to-end speedup. Use `gravity_s` for force-phase speedup.
+Omit `--no-trajectory` for both backends to measure trajectory writing too,
+and use a separate CSV for that comparison. In batch mode each trajectory
+run replaces previous generated output.
 
 With `--metrics` or benchmark mode, MPI and hybrid add the process count, collective
 calls, logical communication bytes, and rank-level pair counts, calculation
@@ -870,7 +934,7 @@ for the MPI and OpenMP runtimes, missing libraries, and any OpenGL linkage.
 
 `submit.sh` takes backend, nodes, total ranks, threads per rank, and config.
 Pass site options after the config. Start with the small trajectory smoke
-case to exercise Slurm's `srun` launch path for every backend. MPI and hybrid
+case to exercise Slurm's `srun` launch path for the four CPU backends. MPI and hybrid
 jobs require the verified `NBODY_MPI_PLUGIN` and check that the launch
 creates one communicator with the requested rank
 count before writing trajectories.
@@ -913,6 +977,51 @@ MPI wrapper output, Slurm version and plugin list from step 2, the
 build job log, and `ldd` output. For a failed smoke job, include its Slurm stdout/stderr,
 `environment.txt`, MPI probe logs when present, and the failing repetition
 logs. Redact account and user identifiers as needed.
+
+### CUDA on Discovery
+
+Use the Discovery GCC 13.3.0, Open MPI 5.0.5, CMake 3.29.4, and CUDA 12.6.3
+modules. Confirm their module names with `module spider` and load the same
+modules before building, testing, and submitting jobs. Use
+`sinfo -p gpu -o '%P %G %f'` to check the GPU types your partition advertises.
+The example selects an A100 (compute capability 8.0). Change the Slurm GPU
+type and CUDA architecture together for a different model.
+[CARC GPU guide](https://www.carc.usc.edu/user-guides/advanced-hpc-programming/gpu-programming) ·
+[NVIDIA compute capability list](https://developer.nvidia.com/cuda-gpus)
+
+```bash
+module purge
+module load gcc/13.3.0 openmpi/5.0.5 cmake/3.29.4 cuda/12.6.3
+module list
+nvcc --version
+mpicxx -show
+export CXX="$(command -v g++)" CUDAHOSTCXX="$(command -v g++)"
+export NBODY_CUDA_ARCHITECTURES=80 NBODY_GPU_TYPE=a100
+mkdir -p build
+gpu_site=(--account="$ACCOUNT" --partition=gpu --time=00:30:00 --mem=4G)
+
+sbatch --wait "${gpu_site[@]}" --export=ALL --nodes=1 --ntasks=8 --cpus-per-task=1 \
+  --gres="gpu:$NBODY_GPU_TYPE:1" --threads-per-core=1 \
+  --job-name=nbody-cuda-test --output='build/discovery-cuda-test-%j.log' \
+  --wrap='nvidia-smi -L && NBODY_ENABLE_CUDA=ON bash scripts/discovery/build.sh all build/discovery-cuda'
+
+export NBODY_BUILD_DIR="$PWD/build/discovery-cuda"
+NBODY_BENCHMARK=0 NBODY_TRAJECTORY=1 NBODY_REPETITIONS=1 NBODY_CASE= NBODY_SCALING=fixed \
+  bash scripts/discovery/submit.sh cuda 1 1 1 scripts/discovery/smoke.ini "${gpu_site[@]}" --wait
+```
+
+The GPU build includes all 18 CPU/MPI tests plus `cuda_workflow`. The CUDA
+submission requests one GPU with `--gres=gpu:1`, or a typed GPU when
+`NBODY_GPU_TYPE` is set. Check the GPU name and visibility in `hardware.txt`,
+verify the repetition's exit status, and compare its trajectory with the
+Serial smoke run using the same comparator as above. CUDA uses `srun --mpi=none`.
+
+To collect a compute-only CUDA CSV through Slurm, add
+`NBODY_BENCHMARK=1 NBODY_TRAJECTORY=0 NBODY_CASE=random_1000` to the
+submission command and use `benchmarks/discovery.ini`. For speedup comparisons,
+run the Serial baseline from the same CUDA-enabled binary on the same GPU
+node using the matching benchmark command above. CUDA supports fixed-size
+workloads on a single GPU.
 
 ### 5. Run the benchmark sweeps
 
@@ -997,5 +1106,5 @@ scp -r "${NetId}@hpc-transfer1.usc.edu:${RemoteOutput}" .\discovery-output
 .\build\visualization\Release\nbody_viewer.exe .\discovery-output\your-simulation-name
 ```
 
-Discovery execution and multi-node scaling still need to be verified with
-your allocation. CUDA is planned for a later phase.
+CUDA execution and speedup on Discovery depend on the GPU allocation and
+should be verified with the GPU test and smoke job above.

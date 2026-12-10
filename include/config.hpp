@@ -65,7 +65,7 @@ inline constexpr char usage[] =
     "                 [--output-format csv|binary|both] [--output-interval N]\n"
     "       nbody_sim --config simulations.txt [execution options]\n"
     "Execution options for either form:\n"
-    "  --backend serial|openmp|mpi|hybrid [--threads N (OpenMP and hybrid)]\n"
+    "  --backend serial|openmp|mpi|hybrid|cuda [--threads N (OpenMP and hybrid)]\n"
     "  --metrics --benchmark --no-trajectory --benchmark-csv PATH\n"
     "Modes: two-body, random, solar-system, galaxy, collision, three-body\n"
     "Use [particle] sections in a batch configuration to add manual particles.\n";

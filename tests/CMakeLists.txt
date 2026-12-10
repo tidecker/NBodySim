@@ -29,11 +29,19 @@ add_test(NAME trajectory_workflow COMMAND "${CMAKE_COMMAND}"
 
 add_test(NAME execution_workflow COMMAND "${CMAKE_COMMAND}"
     "-DSIMULATOR=$<TARGET_FILE:nbody_sim>" "-DOPENMP=${NBODY_ENABLE_OPENMP}"
-    "-DMPI_ENABLED=${NBODY_ENABLE_MPI}"
+    "-DMPI_ENABLED=${NBODY_ENABLE_MPI}" "-DCUDA_ENABLED=${NBODY_ENABLE_CUDA}"
     "-DCOMPARE=$<TARGET_FILE:nbody_trajectory_tests>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/execution_workflow.cmake"
     WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
 set_tests_properties(execution_workflow PROPERTIES ENVIRONMENT "OMP_DYNAMIC=FALSE;OMP_THREAD_LIMIT=8")
+
+if(NBODY_ENABLE_CUDA)
+    add_test(NAME cuda_workflow COMMAND "${CMAKE_COMMAND}"
+        "-DSIMULATOR=$<TARGET_FILE:nbody_sim>" "-DCOMPARE=$<TARGET_FILE:nbody_trajectory_tests>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cuda_workflow.cmake"
+        WORKING_DIRECTORY "${PROJECT_BINARY_DIR}")
+    set_tests_properties(cuda_workflow PROPERTIES LABELS cuda RESOURCE_LOCK cuda_gpu TIMEOUT 90)
+endif()
 
 if(NBODY_ENABLE_OPENMP)
     add_executable(nbody_parallel_tests parallel_tests.cpp)
