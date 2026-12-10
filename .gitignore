@@ -37,3 +37,6 @@ trajectory.view.ini
 
 # Slurm output
 slurm-*.out
+
+# Python benchmark tooling
+__pycache__/

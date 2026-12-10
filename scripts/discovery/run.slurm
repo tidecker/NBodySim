@@ -11,7 +11,10 @@ benchmark=${NBODY_BENCHMARK:-0}
 [[ "$benchmark" =~ ^[01]$ ]] || die 'NBODY_BENCHMARK must be 0 or 1.'
 trajectory=${NBODY_TRAJECTORY:-$((1 - benchmark))}
 [[ "$trajectory" =~ ^[01]$ ]] || die 'NBODY_TRAJECTORY must be 0 or 1.'
-(( ! benchmark || ! trajectory )) || die 'Benchmarks require trajectory output to be disabled.'
+benchmark_trajectory=${NBODY_BENCHMARK_TRAJECTORY:-0}
+[[ "$benchmark_trajectory" =~ ^[01]$ ]] || die 'NBODY_BENCHMARK_TRAJECTORY must be 0 or 1.'
+(( ! benchmark || ! trajectory || benchmark_trajectory )) ||
+    die 'Benchmarks require trajectory output to be disabled unless NBODY_BENCHMARK_TRAJECTORY=1.'
 repetitions=${NBODY_REPETITIONS:-1}
 base_workers=${NBODY_BASE_WORKERS:-1}
 for value in "$repetitions" "$base_workers"; do

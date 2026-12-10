@@ -7,7 +7,8 @@ Usage: bash $0 BACKEND NODES RANKS THREADS CONFIG [sbatch options]
 Backends: serial, openmp, mpi, hybrid, cuda
 Environment: NBODY_MPI_PLUGIN, NBODY_RESULTS_DIR, NBODY_BUILD_DIR,
              NBODY_BENCHMARK, NBODY_TRAJECTORY, NBODY_REPETITIONS,
-             NBODY_CASE, NBODY_SCALING, NBODY_BASE_WORKERS, NBODY_GPU_TYPE
+             NBODY_CASE, NBODY_SCALING, NBODY_BASE_WORKERS, NBODY_GPU_TYPE,
+             NBODY_BENCHMARK_TRAJECTORY
 EOF
 }
 if [[ ${1:-} == --help ]]; then usage; exit 0; fi

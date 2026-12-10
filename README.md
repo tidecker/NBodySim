@@ -1023,7 +1023,128 @@ run the Serial baseline from the same CUDA-enabled binary on the same GPU
 node using the matching benchmark command above. CUDA supports fixed-size
 workloads on a single GPU.
 
-### 5. Run the benchmark sweeps
+### Automated benchmark campaigns
+
+From the Discovery login shell, load the modules in [CUDA on Discovery](#cuda-on-discovery)
+and build `build/discovery-cuda` with CUDA, MPI, and OpenMP enabled. Use the
+same modules when submitting a campaign. The launchers use Python 3.8+ and
+call the existing Slurm submitter from the login node. They submit separate
+compute jobs for each layout. CUDA jobs request one A100. CPU jobs use
+`main` by default and can use `--cpu-partition debug` for small batches.
+The defaults use account `anakano_429` and MPI plugin `pmix_v5`.
+
+```bash
+# Preview the preliminary plan. Choose a new directory on shared storage.
+PRELIM="/scratch1/$USER/nbody-bench/prelim-01"
+bash scripts/discovery/benchmark_test.sl --directory "$PRELIM"
+
+# Submit up to 20 of its planned jobs. Repeat to submit more as queue space opens.
+python3 scripts/discovery/benchmark_suite.py submit "$PRELIM" --limit 20
+squeue -u "$USER"
+
+# Refresh job accounting and reports during or after the runs.
+python3 scripts/discovery/benchmark_report.py "$PRELIM"
+```
+
+Both launchers accept `--submit` to create and submit a new plan in one
+command. Without it, the launcher creates files only. The preliminary run
+uses exactly 100 integration steps at the original time step, with at most
+two nodes by default. It samples the collision-free scaling case at all
+three sizes, a merging case, and a custom simulation. The full run covers
+the original durations and time steps. Preview it after reviewing the
+preliminary results and submit it separately.
+
+```bash
+FULL="/scratch1/$USER/nbody-bench/full-01"
+bash scripts/discovery/benchmark_full.sl --directory "$FULL" --cpu-time 02:00:00 \
+  --exclude '*.10000.serial.*' --max-nodes 8
+# Review manifest.json, then submit the configurations you approved.
+python3 scripts/discovery/benchmark_suite.py submit "$FULL" --limit 20
+```
+
+The exclusions above are examples. Omit them for the full matrix. Excluding
+a Serial baseline leaves speedup and efficiency blank for its workload. The
+manifest records exclusions, layouts, and job IDs. Run the reporter with
+`--offline` before submission for a CSV view of the plan.
+Use `--case NAME` (repeatable), `--sizes 100 1000 10000`, or
+`--exclude 'JOB-ID-GLOB'` to select work. Use `--cpu-time`, `--gpu-time`,
+`--mem-gib` (per node), and `--max-cores-per-node` to bound job resources.
+`--mpi-ranks-per-node`, `--hybrid-ranks-per-node`, and `--hybrid-threads`
+control the layouts that add resources across nodes. Use `--cpu-constraint`
+with a verified Slurm node feature to keep CPU model consistent across
+layouts. Check partition limits and account usage before submitting larger
+batches. [CARC Running Jobs](https://www.carc.usc.edu/user-guides/hpc-systems/using-our-hpc-systems/running-jobs)
+
+Each campaign generates `benchmark_100.txt`, `benchmark_1000.txt`, and
+`benchmark_10000.txt` from `simulations.txt`. Only the generated count in
+random-mode cases changes in those files. Manual particles remain intact
+and still count toward the total. Each unchanged non-random simulation is
+measured once per baseline backend. The job-specific inputs under `cases/`
+apply the 100-step limit for preliminary runs and the output settings for
+targeted I/O comparisons.
+
+The default strong, weak, placement, and I/O case is `bang_medium` with
+1,000 generated particles. The strong runs compare 1–16 cores on one node
+and additional cores as MPI and Hybrid add nodes. The placement runs hold
+16 total cores fixed. MPI can span up to 16 nodes in this comparison.
+Hybrid keeps multiple threads per rank, so its default 16-core placement
+series extends to eight nodes. Weak scaling keeps logical pairs per core
+approximately constant by choosing the nearest count satisfying
+`N(N−1) ∝ cores`. It uses a collision-free random case without manual
+particles so the pair count stays constant over time. Use `--scaling-case`
+and `--scaling-size` to select the representative workload from the plan.
+The I/O trials compare no output, CSV, and binary for Serial and CUDA.
+`--io-max-frames` caps the number of frames per trajectory, including the
+initial and final frames. The default is 101. Campaigns, jobs, and
+repetitions write to separate directories.
+
+**Review and retrieve results.** `measurements.csv` retains each planned
+repetition and its outcome. `summary.csv` reports medians only after five
+valid repetitions and includes Slurm allocations, elapsed time, memory,
+and resource estimates when available. `sacct.txt` retains raw accounting.
+The job directories include the effective config, hardware and module
+details, per-rank CPU binding, GPU visibility, benchmark CSVs, and any
+requested trajectories. If Slurm reporting lags, rerun the reporter. An
+interrupted submission marked `submitting` needs reconciliation with
+`squeue` or `sacct` before retrying. The submitter will not send that job
+again automatically.
+
+In the preliminary summary, compare `projected_full_job_s` (all five
+repetitions) against the intended wall limit, and review
+`projected_full_service_units` before submitting the corresponding full
+configuration. Projections scale the measured compute time by steps and
+writing time by frames. `projected_over_time_limit` flags projections above
+that job's configured time limit. Changing collision rates, merges, and filesystem
+or network contention can make these estimates inaccurate. The report uses
+published CARC rates for estimated service units and includes accounting
+TRES separately. Use `myaccount` or `sshare` for official account usage.
+[CARC allocation rates and usage commands](https://www.carc.usc.edu/user-guides/hpc-systems/using-our-hpc-systems/running-jobs#14-account-limits)
+
+Speedup uses the Serial median for the same effective workload and output
+policy. CPU comparisons also require a matching recorded CPU model.
+Parallel efficiency divides speedup by requested CPU cores. CUDA speedup
+is separate and records the Serial CPU model alongside the GPU job's
+hardware. Weak efficiency uses the one-node run for the same backend and
+layout family, normalized by measured logical pairs per core.
+
+Transfer the campaign directory with `rsync` or `scp` from
+`hpc-transfer1.usc.edu`. Generate the reports on Discovery before omitting
+large trajectory files from the transfer. Install Matplotlib in the Python
+environment used for plotting, then run the plotter. Use `--case` and
+`--size` to select a workload.
+
+```bash
+# From the local checkout, set the remote campaign path to match your run.
+NETID='your-netid'
+REMOTE_CAMPAIGN="/scratch1/$NETID/nbody-bench/prelim-01"
+LOCAL_CAMPAIGN="./nbody-bench-prelim-01"
+rsync -av --exclude='trajectory.csv' --exclude='trajectory.bin' --exclude='/bin/' \
+  "$NETID@hpc-transfer1.usc.edu:$REMOTE_CAMPAIGN/" "$LOCAL_CAMPAIGN/"
+python3 scripts/discovery/benchmark_plots.py "$LOCAL_CAMPAIGN" --case bang_medium --size 1000
+python3 -m unittest discover -s tests -p test_benchmark_suite.py
+```
+
+### 5. Run the benchmark sweeps manually
 
 `benchmarks/discovery.ini` provides fixed-seed runs from 1,000 to 8,000
 particles and a 4,000-particle collision comparison with matching initial
