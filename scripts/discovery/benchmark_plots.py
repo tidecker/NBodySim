@@ -130,9 +130,16 @@ if __name__ == "__main__":
     parser.add_argument("--case")
     parser.add_argument("--size", type=int, help="generated count for fixed-workload charts")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--all", action="store_true", help="generate the campaign report under docs/benchmarks")
     args = parser.parse_args()
     try:
-        plot(args.directory, args.case, args.size, args.out)
+        if args.all:
+            if args.case is not None or args.size is not None:
+                parser.error("--all covers the entire campaign. Omit --case and --size.")
+            from benchmark_analysis import campaign_report
+            campaign_report(args.directory, args.out)
+        else:
+            plot(args.directory, args.case, args.size, args.out)
     except ImportError as error:
         parser.exit(1, f"Plotting requires Matplotlib: {error}\n")
     except (OSError, ValueError) as error:

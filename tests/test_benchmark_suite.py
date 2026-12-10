@@ -124,6 +124,21 @@ class BenchmarkSuiteTests(unittest.TestCase):
         self.assertEqual(default_size(rows[:1]), "701")
         self.assertEqual(default_size([{"generated_particles": "", "experiments": "backends"}]), "")
 
+    def test_omitted_scaling_size_uses_largest_requested_count(self):
+        directory = self.directory / "implicit-scaling"
+        subprocess.run([sys.executable, suite.__file__, "plan", "--phase", "full",
+                        "--source", str(self.source), "--directory", str(directory),
+                        "--case", "bang_medium", "--sizes", "73", "37"], check=True, capture_output=True)
+        jobs = suite.load_manifest(directory)["jobs"]
+        self.assertEqual({job["generated_particles"] for job in jobs if "strong" in job["experiments"]}, {73})
+        self.assertEqual({path.name for path in directory.glob("benchmark_*.txt")},
+                         {"benchmark_37.txt", "benchmark_73.txt"})
+
+    def test_weak_scaling_preserves_exact_large_counts(self):
+        base = 2**63 + 123
+        self.assertEqual(suite.weak_particles(base, 4, 4), base)
+        self.assertEqual(suite.weak_particles(3, 3, 2), 3)  # Equidistant pair counts choose the smaller size.
+
     def test_targeted_layouts_weak_work_and_bounded_io(self):
         jobs = suite.make_plan(self.args, self.cases, self.directory)
         custom = [job for job in jobs if job["case"] == "custom"]

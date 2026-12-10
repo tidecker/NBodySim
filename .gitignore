@@ -40,3 +40,4 @@ slurm-*.out
 
 # Python benchmark tooling
 __pycache__/
+/graphs/

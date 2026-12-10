@@ -91,9 +91,10 @@ def generate_configs(directory, preamble, cases, sizes):
 
 
 def weak_particles(base, workers, base_workers):
-    target = base * (base - 1) * workers / base_workers
-    lower = max(2, int((1 + math.sqrt(1 + 4 * target)) / 2))
-    return min((lower, lower + 1), key=lambda n: abs(n * (n - 1) - target))
+    # Compare n(n-1) to the exact scaled pair target, without rounding to float.
+    target = base * (base - 1) * workers
+    lower = max(2, (1 + math.isqrt(1 + 4 * (target // base_workers))) // 2)
+    return min((lower, lower + 1), key=lambda n: abs(n * (n - 1) * base_workers - target))
 
 
 def frame_count(steps, interval):
